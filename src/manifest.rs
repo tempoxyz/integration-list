@@ -79,6 +79,10 @@ impl Manifest {
             ensure!(entry.addresses.is_some(), "no addresses or checks");
             ensure!(entry.tier == Tier::Advisory, "blocking requires checks");
         }
+        ensure!(
+            entry.tier != Tier::Blocking || entry.has_release_checks(),
+            "blocking requires script or shadow"
+        );
         let networks = entry.addresses.take().unwrap_or_default();
         match &entry.shadow {
             None => {}
@@ -140,8 +144,11 @@ impl Manifest {
 
     /// Whether this protocol counts toward the limit on entries with checks.
     pub fn has_checks(&self) -> bool {
-        self.forge.is_some()
-            || self.script.is_some()
+        self.forge.is_some() || self.has_release_checks()
+    }
+
+    fn has_release_checks(&self) -> bool {
+        self.script.is_some()
             || matches!(
                 self.shadow,
                 Some(Shadow::Explicit { .. } | Shadow::Registered { enabled: true, .. })
@@ -181,7 +188,7 @@ enum Shadow {
     },
 }
 
-/// Run Foundry tests against both signed bundles.
+/// Run advisory tests with the upstream Forge pin for each hardfork.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Forge {

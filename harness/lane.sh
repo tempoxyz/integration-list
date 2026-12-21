@@ -14,19 +14,23 @@ else
   git submodule update --init --recursive --depth 1
 fi
 
-export FOUNDRY_PROFILE="$profile" FOUNDRY_HARDFORK="tempo:$fork"
-forge config --json | jq -e --arg fork "$FOUNDRY_HARDFORK" '.hardfork == $fork and .network == "tempo"'
 if [[ $check == forge ]]; then
+  export FOUNDRY_PROFILE="$profile" FOUNDRY_HARDFORK="tempo:$fork"
+  forge --version
+  config=$(forge config --json)
+  grep -Eq '^  "hardfork": "tempo:'"$fork"'",?$' <<< "$config"
+  grep -Eq '^  "network": "tempo",?$' <<< "$config"
   forge test
   if [[ $gas == true ]]; then
     forge snapshot --snap /results/snapshot
   fi
 else
   export ETH_RPC_URL=http://127.0.0.1:8545
-  tempo node --dev --chain /genesis.json --datadir /tmp/node --http --http.port 8545 &
+  tempo-xtask generate-genesis --no-dkg-in-genesis --accounts 10 --hardfork "$fork" --output /tmp/genesis
+  tempo node --dev --chain /tmp/genesis/genesis.json --datadir /tmp/node --http --http.port 8545 &
   node=$!
   trap 'kill "$node" 2>/dev/null || true' EXIT
-  for attempt in {1..60}; do
+  for _ in {1..60}; do
     kill -0 "$node"
     if curl --max-time 2 -fsS -H 'Content-Type: application/json' \
         --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' "$ETH_RPC_URL" |

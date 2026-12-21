@@ -43,54 +43,54 @@ in your repo. Never include secrets or private RPC URLs.
   if both networks are listed. For a custom list, replace `enabled` with `chain`
   and `contracts`. Replay accepts up to 64 addresses on one chain per project.
   Findings apply to whole blocks. Missing coverage and uncaptured reads are inconclusive.
-- `[forge]` — Both lanes run `forge test` with `profile = "default"` unless overridden.
-  Set `gas = true` to also run `forge snapshot`. Gas diffs are diagnostic.
-  Fork tests require public endpoints.
-- `[script]` — Each lane runs `command` against a fresh node at `ETH_RPC_URL` on
-  chain 1337, e.g. `command = "forge script script/Deploy.s.sol --broadcast"`.
-  Use only dev accounts and never send funds to them.
+- `[forge]` — Run `forge test` with `profile = "default"` unless overridden.
+  Set `gas = true` for `forge snapshot`. Fork tests require public endpoints.
+  The two [pinned upstream images](src/lane.rs) execute their own Tempo code.
+  This compares hardforks and toolchains, not a particular Tempo commit.
+- `[script]` — Run a command such as `command = "bash scripts/check.sh"` against
+  each actual node at `ETH_RPC_URL` on chain 1337. The RPC image includes Bash,
+  curl, jq and Git. Bring any extra tooling your script needs. Use only dev accounts.
 
 Two passing lanes are compatible. A failed baseline means a broken test.
-A candidate-only failure is breaking. Entries default to `advisory`. A release
-hold requires a breaking change, 30 consecutive compatible nights, Tempo
-approval and a `blocking` tier. Three consecutive nights with a broken baseline
-revoke approval and reset qualification without editing the tier. Network-wide
-replay remains a separate release check.
+A candidate-only failure is breaking. Forge and gas are always advisory.
+Only scripts and shadow replay can hold a release, after 30 compatible nights,
+Tempo approval and a `blocking` tier. Three consecutive broken baseline nights
+revoke approval. Network replay remains a separate required check.
 
 ## Local CLI
 
-Use Rust 1.89+ on Linux or macOS. Running a protocol also requires Docker,
-Cosign and a signed Tempo integration image digest in `BUNDLE`.
+Use Rust 1.89+ on Linux or macOS and Docker for protocol runs. Scripts also
+require Cosign and a signed Tempo RPC bundle by digest.
 
 ```sh
 cargo install --locked --path .
-cargo test --locked          # Harness tests only
-tempo-integration validate   # Offline registry checks
-tempo-integration plan       # GitHub Actions matrix and gas list
-tempo-integration run protocols/aave/manifest.toml --check forge --bundle "$BUNDLE"
+cargo test --locked
+tempo-integration validate
+tempo-integration plan --check forge --forks T14 T15
+tempo-integration run protocols/aave/manifest.toml --check forge --hardfork T15
+tempo-integration run protocols/my-protocol/manifest.toml --check script --bundle "$BUNDLE"
 ```
 
-Use `--check script` for deployments. Run untrusted code on disposable runners
-without credentials. Only the temporary results directory is mounted.
+Run untrusted code on disposable runners without credentials. Only the temporary
+results directory is mounted. A missing Forge pin means unavailable coverage.
 
 ## Private CI
 
-On a disposable GitHub-hosted Ubuntu runner, check out your manifest and
-pin the action to a reviewed commit. Supply one signed
-`ghcr.io/tempoxyz/tempo-integration@sha256:…` digest per matrix row.
+On a disposable GitHub-hosted Ubuntu runner, pin the action to a reviewed commit.
 
 ```yaml
 - uses: tempoxyz/integration-list@<reviewed-commit>
   with:
     manifest: protocols/my-protocol/manifest.toml
     check: forge
-    bundle: ${{ matrix.bundle }}
+    hardfork: T15
 ```
 
-The action verifies the signature before running the protocol in Docker.
-For private source, point `checkout` (CLI `--checkout`) to a local repo at `rev`.
-`git archive` excludes Git credentials, untracked files and submodule contents.
-Vendor dependencies in that commit. Private results do not affect releases.
+For `check: script`, replace `hardfork` with `bundle` set to the signed
+`ghcr.io/tempoxyz/tempo-integration@sha256:…` reference. Supply one action
+invocation per lane. For private source, point `checkout` (CLI `--checkout`)
+to a local repo at `rev`. Git archives exclude untracked files and submodule
+contents. Vendor dependencies in that commit. Private results never affect releases.
 
 ## Maintainers
 

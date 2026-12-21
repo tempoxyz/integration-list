@@ -1,5 +1,5 @@
 name: Tempo integration lane
-description: Run a protocol check against a signed Tempo bundle on a disposable Linux runner
+description: Run a protocol check with pinned Forge or a signed RPC bundle on a disposable Linux runner
 inputs:
   manifest:
     description: Path to protocols/NAME/manifest.toml
@@ -12,22 +12,29 @@ inputs:
     default: ""
     required: false
   bundle:
-    description: Public Tempo integration OCI image pinned by digest
-    required: true
+    description: Signed RPC bundle by digest for script checks
+    required: false
+  hardfork:
+    description: Hardfork with an upstream Forge pin for advisory checks
+    required: false
 runs:
   using: composite
   steps:
-    - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+    - if: inputs.check == 'script'
+      uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
     - shell: bash
       env:
         MANIFEST: ${{ inputs.manifest }}
         CHECK: ${{ inputs.check }}
         SOURCE_CHECKOUT: ${{ inputs.checkout }}
+        FORK: ${{ inputs.hardfork }}
         BUNDLE: ${{ inputs.bundle }}
       run: |
         set -euo pipefail
         # Resolve Cargo configuration from the pinned action, not the caller's checkout.
         (cd "$GITHUB_ACTION_PATH" && cargo build --locked --target-dir target)
-        args=("$MANIFEST" --check "$CHECK" --bundle "$BUNDLE")
+        args=("$MANIFEST" --check "$CHECK")
+        if [[ -n "$BUNDLE" ]]; then args+=(--bundle "$BUNDLE"); fi
+        if [[ -n "$FORK" ]]; then args+=(--hardfork "$FORK"); fi
         if [[ -n "$SOURCE_CHECKOUT" ]]; then args+=(--checkout "$SOURCE_CHECKOUT"); fi
         "$GITHUB_ACTION_PATH/target/debug/tempo-integration" run "${args[@]}"

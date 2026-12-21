@@ -17,7 +17,7 @@ const SIGNER: &str =
 const LANE_SCRIPT: &str = include_str!("../harness/lane.sh");
 const SETUP_TIMEOUT_SECS: u64 = 2 * 60;
 
-/// One protocol check against a digest-pinned bundle.
+/// Run one protocol check in a digest-pinned container.
 #[derive(Args)]
 pub(crate) struct Run {
     /// Path to protocols/NAME/manifest.toml.
@@ -25,9 +25,12 @@ pub(crate) struct Run {
     // Must have a matching section in the manifest.
     #[arg(long)]
     check: Check,
-    /// Signed GHCR image pinned by digest.
+    /// Signed RPC bundle by digest for script checks.
+    #[arg(long, conflicts_with = "hardfork")]
+    bundle: Option<String>,
+    /// Tempo hardfork with a reviewed upstream Forge release.
     #[arg(long)]
-    bundle: String,
+    hardfork: Option<String>,
     /// Export the pinned commit of a local repository for private CI.
     #[arg(long)]
     checkout: Option<PathBuf>,
@@ -50,34 +53,22 @@ impl Run {
                 ("script", &spec.repo, &spec.rev, "default", false, command)
             }
         };
-        let bundle = &self.bundle;
-        ensure_matches!(
-            bundle,
-            r"ghcr\.io/tempoxyz/tempo-integration@sha256:[0-9a-f]{64}",
-            "bundle",
-        );
-        run(
-            Command::new("cosign").args([
-                "verify",
-                "--certificate-identity",
-                SIGNER,
-                "--certificate-oidc-issuer",
-                "https://token.actions.githubusercontent.com",
-                bundle,
-            ]),
-            SETUP_TIMEOUT_SECS,
-        )
-        .wrap_err("bundle signature verification failed")?;
-        run(Command::new("docker").args(["pull", bundle]), 5 * 60)
-            .wrap_err("bundle pull failed")?;
-        let fork = run_capture(Command::new("docker").args([
-            "inspect",
-            "-f",
-            r#"{{index .Config.Labels "xyz.tempo.hardfork"}}"#,
-            bundle,
-        ]))?;
-        ensure_matches!(&fork, "T[0-9]+", "hardfork");
-        println!("{} {kind} {fork} {bundle}", entry.name);
+        let (image, fork) = match self.check {
+            Check::Forge => {
+                let fork = self.hardfork.ok_or_eyre("forge requires --hardfork")?;
+                let image = forge_image(&fork)?;
+                pull(image)?;
+                (image, fork)
+            }
+            Check::Script => {
+                let bundle = self
+                    .bundle
+                    .as_deref()
+                    .ok_or_eyre("script requires --bundle")?;
+                (bundle, verify_and_pull_bundle(bundle)?)
+            }
+        };
+        println!("{} {kind} {fork} {image}", entry.name);
 
         let results = tempfile::tempdir()?;
         let dir = results.path().join("results");
@@ -137,7 +128,14 @@ impl Run {
                     "-v",
                     &format!("{}:/results", dir.display()),
                 ])
-                .args([bundle, "bash", "-c", LANE_SCRIPT, "lane"])
+                .args([
+                    "--workdir=/tmp",
+                    "--entrypoint=bash",
+                    image,
+                    "-c",
+                    LANE_SCRIPT,
+                    "lane",
+                ])
                 .args([kind, &fork, repo, rev, profile, gas_flag, command])
                 .stdout(writer.try_clone()?)
                 .stderr(writer),
@@ -162,10 +160,58 @@ impl Run {
     }
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum Check {
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+pub(crate) enum Check {
     Forge,
     Script,
+}
+
+/// Return the reviewed upstream image for a Tempo hardfork, or fail if coverage is unavailable.
+pub(crate) fn forge_image(fork: &str) -> Result<&'static str> {
+    match fork {
+        // v1.10.1, Tempo e10ed14
+        "T14" => Ok(
+            "ghcr.io/foundry-rs/foundry@sha256:477ed6a2574fcec250633915433201994a92dc7476697cda02adf684d9b42092",
+        ),
+        // v1.11.0, Tempo c600587
+        "T15" => Ok(
+            "ghcr.io/foundry-rs/foundry@sha256:73cea6c040a2389ba81024b192450226be495638e390d3aa1a943c69b4d94610",
+        ),
+        _ => bail!("Forge unavailable for {fork}"),
+    }
+}
+
+fn pull(image: &str) -> Result<()> {
+    run(Command::new("docker").args(["pull", image]), 5 * 60).wrap_err("lane image unavailable")
+}
+
+fn verify_and_pull_bundle(bundle: &str) -> Result<String> {
+    ensure_matches!(
+        bundle,
+        r"ghcr\.io/tempoxyz/tempo-integration@sha256:[0-9a-f]{64}",
+        "bundle",
+    );
+    run(
+        Command::new("cosign").args([
+            "verify",
+            "--certificate-identity",
+            SIGNER,
+            "--certificate-oidc-issuer",
+            "https://token.actions.githubusercontent.com",
+            bundle,
+        ]),
+        SETUP_TIMEOUT_SECS,
+    )
+    .wrap_err("bundle signature verification failed")?;
+    pull(bundle)?;
+    let fork = run_capture(Command::new("docker").args([
+        "inspect",
+        "-f",
+        r#"{{index .Config.Labels "xyz.tempo.hardfork"}}"#,
+        bundle,
+    ]))?;
+    ensure_matches!(&fork, "T[0-9]+", "hardfork");
+    Ok(fork)
 }
 
 fn run(cmd: &mut Command, seconds: u64) -> Result<()> {

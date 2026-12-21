@@ -151,7 +151,7 @@ fn rejects_invalid_forge(from: &str, to: &str, expected: &str) {
 fn shadow_adds_no_jobs_to_the_script_matrix() {
     assert_eq!(
         plan(&format!(
-            "{HEADER}[script]\n{SOURCE}command='forge script Deploy'\n{LABEL}[shadow]\nenabled=true"
+            "{HEADER}[script]\n{SOURCE}command='bash scripts/check.sh'\n{LABEL}[shadow]\nenabled=true"
         )),
         "lanes=[{\"check\":\"script\",\"lane\":\"baseline\",\"protocol\":\"example\"},{\"check\":\"script\",\"lane\":\"candidate\",\"protocol\":\"example\"}]\ngas=[]\n"
     );
@@ -296,16 +296,57 @@ fn executable(root: &Path, name: &str, body: &str) {
 }
 
 #[test]
+fn plans_keep_forge_and_scripts_independent() {
+    let script = format!("[script]\n{SOURCE}command='true'\n");
+    let blocking = format!("tier='blocking'\n{}", forge());
+    failure(
+        validate(&fixture(&blocking)),
+        "blocking requires script or shadow",
+    );
+    success(validate(&fixture(&format!("{blocking}{script}"))));
+    let dir = fixture(&format!("{}{script}", forge()));
+    let filtered = |args: &[&str]| {
+        cli(dir.path())
+            .args(["plan", "--check"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(
+        success(filtered(&["script"])),
+        plan(&format!("{HEADER}{script}"))
+    );
+    assert_eq!(
+        success(filtered(&["forge", "--forks", "T14", "T15"])),
+        plan(&forge())
+    );
+    failure(
+        filtered(&["script", "--forks", "T14", "T15"]),
+        "--forks requires --check forge",
+    );
+    failure(
+        filtered(&["forge", "--forks", "T14", "T14"]),
+        "Forge comparison requires distinct hardforks",
+    );
+    failure(
+        filtered(&["forge", "--forks", "T14", "T999"]),
+        "Forge unavailable for T999",
+    );
+}
+
+#[test]
 fn lane_verifies_before_pull_and_isolates_outputs() {
-    let dir = fixture(&forge());
+    let dir = fixture(&format!("{}[script]\n{SOURCE}command='true'\n", forge()));
     let root = dir.path();
-    let run = |bundle: &str| {
+    let run = |check: &str, flag: &str, value: &str| {
         let mut cmd = cli(root);
         cmd.env("PATH", format!("{}:/usr/bin:/bin", root.display()))
             .env("EXPECTED_BUNDLE", BUNDLE)
-            .args(["run", MANIFEST_PATH, "--check", "forge", "--bundle", bundle]);
+            .args(["run", MANIFEST_PATH, "--check", check, flag, value]);
         cmd
     };
+    let script = |bundle: &str| run("script", "--bundle", bundle);
+    let forge = |fork: &str| run("forge", "--hardfork", fork);
     executable(root, "cosign", "echo \"$@\" > verification; exit 1");
     executable(
         root,
@@ -317,9 +358,17 @@ case "$1" in
     test "$3" = --cap-drop=ALL
     test "$4" = --security-opt=no-new-privileges
     test "$7" = -v
-    test "$9" = "$EXPECTED_BUNDLE"
-    test "${14}" = forge && test "${15}" = T15
-    test "${19}" = true
+    test "$9" = --workdir=/tmp
+    test "${10}" = --entrypoint=bash
+    test "${16}" = T15
+    if test "${15}" = script; then
+        test "${11}" = "$EXPECTED_BUNDLE"
+        test "${20}" = false
+        exit 0
+    fi
+    test "${15}" = forge
+    case "${11}" in ghcr.io/foundry-rs/foundry@sha256:*) ;; *) exit 1 ;; esac
+    test "${20}" = true
     echo '##[error]legacy'
     echo '::error::protocol'
     printf '\r::notice::test\n' >&2
@@ -327,14 +376,14 @@ case "$1" in
 esac"#,
     );
     failure(
-        run("ghcr.io/tempoxyz/tempo-integration:latest")
+        script("ghcr.io/tempoxyz/tempo-integration:latest")
             .output()
             .unwrap(),
         "invalid bundle",
     );
     assert!(!root.join("verification").exists());
     failure(
-        run(BUNDLE).output().unwrap(),
+        script(BUNDLE).output().unwrap(),
         "bundle signature verification failed",
     );
     let args = fs::read_to_string(root.join("verification")).unwrap();
@@ -344,18 +393,33 @@ esac"#,
     executable(root, "cosign", "exit 0");
     executable(root, "git", "echo wrong-revision");
     failure(
-        run(BUNDLE).args(["--checkout", "."]).output().unwrap(),
+        script(BUNDLE).args(["--checkout", "."]).output().unwrap(),
         "private checkout does not match pin",
     );
     assert_eq!(
         fs::read_to_string(root.join("calls")).unwrap(),
         "pull\ninspect\n"
     );
+    success(script(BUNDLE).output().unwrap());
+    assert!(!root.join("gas.txt").exists());
+    executable(root, "cosign", "exit 1");
     failure(
-        run(BUNDLE).env("SYMLINK_SNAPSHOT", "1").output().unwrap(),
+        forge("T999").output().unwrap(),
+        "Forge unavailable for T999",
+    );
+    failure(
+        run("forge", "--bundle", BUNDLE).output().unwrap(),
+        "forge requires --hardfork",
+    );
+    failure(
+        run("script", "--hardfork", "T15").output().unwrap(),
+        "script requires --bundle",
+    );
+    failure(
+        forge("T15").env("SYMLINK_SNAPSHOT", "1").output().unwrap(),
         "invalid gas snapshot",
     );
-    let logs = success(run(BUNDLE).output().unwrap());
+    let logs = success(forge("T15").output().unwrap());
     assert!(logs.ends_with("| # #[error]legacy\n| ::error::protocol\n| ::notice::test\n"));
     assert_eq!(fs::read_to_string(root.join("gas.txt")).unwrap(), "gas\n");
 }

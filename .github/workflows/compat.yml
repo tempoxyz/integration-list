@@ -1,13 +1,19 @@
 name: Compatibility
+run-name: ${{ inputs.check }} compatibility for ${{ inputs.candidate }}
 on:
   workflow_dispatch:
     inputs:
+      check:
+        description: Independent protocol check
+        type: choice
+        options: [forge, script]
+        required: true
       baseline:
-        description: Signed baseline image by digest
+        description: Baseline hardfork or signed RPC digest
         type: string
         required: true
       candidate:
-        description: Signed candidate image by digest
+        description: Candidate hardfork or signed RPC digest
         type: string
         required: true
       registry:
@@ -15,9 +21,6 @@ on:
         type: string
         required: true
 permissions: {}
-concurrency:
-  group: compat-${{ inputs.candidate }}
-  cancel-in-progress: false
 
 jobs:
   plan:
@@ -36,7 +39,14 @@ jobs:
           git fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$SHA"
           git checkout -q --detach "$SHA"
       - id: registry
-        run: cargo run --locked -- plan >> "$GITHUB_OUTPUT"
+        env:
+          CHECK: ${{ inputs.check }}
+          BASELINE: ${{ inputs.baseline }}
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          args=(--check "$CHECK")
+          if [[ $CHECK == forge ]]; then args+=(--forks "$BASELINE" "$CANDIDATE"); fi
+          cargo run --locked -- plan "${args[@]}" >> "$GITHUB_OUTPUT"
   lane:
     needs: plan
     if: needs.plan.outputs.lanes != '[]'
@@ -59,7 +69,8 @@ jobs:
         with:
           manifest: protocols/${{ matrix.protocol }}/manifest.toml
           check: ${{ matrix.check }}
-          bundle: ${{ matrix.lane == 'baseline' && inputs.baseline || inputs.candidate }}
+          bundle: ${{ matrix.check == 'script' && inputs[matrix.lane] || '' }}
+          hardfork: ${{ matrix.check == 'forge' && inputs[matrix.lane] || '' }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: matrix.check == 'forge' && contains(fromJSON(needs.plan.outputs.gas), matrix.protocol)
         with:
