@@ -153,6 +153,7 @@ Check out your manifest on a disposable GitHub-hosted Ubuntu runner. Pin the
 ```
 
 For scripts, use `check: script` and replace `hardfork` with `bundle`.
+Set `compat: true` for a PR bundle. The default requires a release bundle.
 For private source, point `checkout` (CLI `--checkout`) at a local repository
 whose HEAD matches `rev`. Vendor dependencies in that commit. Git archives exclude
 untracked files and submodule contents. Private runs never affect releases.
