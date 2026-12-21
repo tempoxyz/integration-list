@@ -6,12 +6,16 @@ concurrency:
   cancel-in-progress: true
 jobs:
   validate:
+    permissions:
+      id-token: write
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
       TEMPO_MEMBER: "false"
       PR_AUTHOR: ${{ github.event.pull_request.user.login }}
     steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
       - name: Check Tempo membership
         if: github.repository_owner == 'tempoxyz'
         env:

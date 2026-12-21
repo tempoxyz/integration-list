@@ -21,12 +21,16 @@ concurrency:
 
 jobs:
   plan:
+    permissions:
+      id-token: write
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       lanes: ${{ steps.registry.outputs.lanes }}
       gas: ${{ steps.registry.outputs.gas }}
     steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
       - name: Fetch pinned public registry
         env:
           SHA: ${{ inputs.registry }}
@@ -46,9 +50,13 @@ jobs:
       max-parallel: 8
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.lanes) }}
+    permissions:
+      id-token: write
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
       - name: Fetch pinned public harness
         run: |
           git init -q
@@ -70,6 +78,8 @@ jobs:
   gas:
     needs: [plan, lane]
     if: "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.gas != '[]'"
+    permissions:
+      id-token: write
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     strategy:
@@ -78,6 +88,8 @@ jobs:
       matrix:
         protocol: ${{ fromJSON(needs.plan.outputs.gas) }}
     steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           pattern: gas-${{ matrix.protocol }}-*
