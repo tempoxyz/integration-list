@@ -1,0 +1,31 @@
+name: Registry review
+on: pull_request
+permissions: {}
+concurrency:
+  group: registry-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Validate the proposed tree using base policy
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth 1 origin "$BASE"
+          git checkout -q --detach "$BASE"
+          git fetch --depth 1 origin "$GITHUB_SHA"
+          git worktree add --detach proposed FETCH_HEAD
+          # Only a same-repository PR may install the first registry policy.
+          if [[ ! -f harness/registry.py ]]; then
+            test "$HEAD_REPO" = "$GITHUB_REPOSITORY"
+            cd proposed
+            unset PR_AUTHOR
+          fi
+          python3 harness/registry.py
+          python3 -m unittest discover -s harness

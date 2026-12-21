@@ -1,0 +1,27 @@
+name: Tempo ecosystem lane
+description: Run a protocol check against a signed Tempo bundle on a disposable Linux runner
+inputs:
+  manifest:
+    description: Path to protocols/NAME/manifest.toml
+    required: true
+  check:
+    description: forge or script
+    required: true
+  checkout:
+    description: Optional local repository at the pinned revision for private CI
+    default: ""
+    required: false
+  bundle:
+    description: Public Tempo ecosystem OCI image pinned by digest
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+    - shell: bash
+      env:
+        MANIFEST: ${{ inputs.manifest }}
+        CHECK: ${{ inputs.check }}
+        SOURCE_CHECKOUT: ${{ inputs.checkout }}
+        BUNDLE: ${{ inputs.bundle }}
+      run: python3 "$GITHUB_ACTION_PATH/harness/run.py" "$MANIFEST" "$CHECK" "$BUNDLE"

@@ -1,0 +1,9 @@
+name = "aave"
+owners = ["@0xrusowsky"]
+tier = "advisory"
+
+[forge]
+repo = "https://github.com/aave-dao/aave-v3-origin"
+rev = "86f4239f036fc63919038e353bdbc8d8121f8b4f"
+profile = "default"
+gas = true
