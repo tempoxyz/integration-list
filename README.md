@@ -141,7 +141,7 @@ The [compatibility workflow](.github/workflows/compat.yml) compares gas when bot
 
 ### Reproduce a regression
 
-Run `./regressions aave` for [both Aave cases](protocols/aave/README.md#run-both-regressions).
+Run `./regressions aave` for [all Aave cases](protocols/aave/README.md#run-all-checks).
 To add a project locally, put one Bash script per case in `tests/<project>/` and
 run `./regressions <project>`. No manifest or runner edits are needed.
 
@@ -170,7 +170,7 @@ These scripts also need [Foundry](https://getfoundry.sh)'s `cast`.
 succeed and the condition to hold. Choose a condition that proves the state changed.
 It then seeds local nodes with every account and slot the flow reads. Each fork must
 reproduce the mainnet outcomes, and the fork active on mainnet must also reproduce its
-gas. Set `FORKS` to choose the other forks. [Aave's supply](tests/aave-synthetic/supply.sh) is the reference case.
+gas. Set `FORKS` to choose the other forks. [Aave's supply](tests/aave/supply.sh) is the reference case.
 
 ## Private CI
 

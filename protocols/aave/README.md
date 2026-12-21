@@ -7,9 +7,10 @@ configuration, handover and the activated market. When updating the pin, sync
 
 Shadow replay watches [Aave's Tempo contracts](https://github.com/aave-dao/aave-address-book/blob/3445adc95aa890d93dc8f194fea91fe926e6e325/src/AaveV4Tempo.sol).
 
-## Run both regressions
+## Run all checks
 
-From the repo root, run `./regressions aave`. Both failures must reproduce.
+From the repo root, run `./regressions aave`. Both regressions must reproduce and
+the synthetic supply must replay.
 Use Docker, Bash, curl, jq, sha256sum, Git and [Tempo’s build prerequisites](https://github.com/tempoxyz/tempo#readme)
 with Rust 1.100.0 via rustup. The first run builds and caches the
 [pinned T17 binaries](https://github.com/tempoxyz/tempo/commit/e6d5af8f02c11275a1b78022b2ff8dadd1f6e32b)
@@ -38,8 +39,7 @@ For a single dev node, run `ETH_RPC_URL=... tests/aave/t17.sh --check`.
 
 ## Replay an Ethereum user supply
 
-Run `./regressions aave-synthetic`, or [`tests/aave-synthetic/supply.sh`](../../tests/aave-synthetic/supply.sh)
-directly to print gas. It decodes a
+Run [`tests/aave/supply.sh`](../../tests/aave/supply.sh) directly to print gas. It decodes a
 [138.3 USDC supply](https://etherscan.io/tx/0x0263a9f41654589fa1b09b474c3404383b5ae694e7cebcbbc86c4259b53397df)
 to Ethereum's Main Spoke and replays it as an OUSD approve and supply by an existing
 OUSD holder on Tempo's Main Spoke at block 54,978,770. The Tempo spoke is still
