@@ -2,11 +2,12 @@ use crate::manifest::{Manifest, check};
 use clap::{Args, ValueEnum};
 use eyre::{OptionExt, Result, WrapErr, bail, ensure};
 use std::{
+    collections::HashSet,
     fs::{self, Permissions},
     io::{self, BufRead, BufReader, Read, Seek, Write},
     os::unix::fs::PermissionsExt,
     path::PathBuf,
-    process::{Child, Command},
+    process::Command,
     time::Duration,
 };
 use wait_timeout::ChildExt;
@@ -32,67 +33,52 @@ pub(crate) struct Run {
 impl Run {
     /// Verify the signed bundle before pulling it or exporting private source.
     pub fn execute(self) -> Result<()> {
-        let entry = Manifest::read(&self.manifest)?;
+        let entry = Manifest::read(&self.manifest, &mut HashSet::new())
+            .wrap_err_with(|| self.manifest.display().to_string())?;
         let (kind, repo, rev, profile, gas, command) = match self.check {
             Check::Forge => {
-                let spec = entry.forge.ok_or_eyre("no forge check")?;
-                (
-                    "forge",
-                    spec.repo,
-                    spec.rev,
-                    spec.profile.unwrap_or_else(|| "default".into()),
-                    spec.gas,
-                    String::new(),
-                )
+                let spec = entry.forge.as_ref().ok_or_eyre("no forge check")?;
+                let profile = spec.profile.as_deref().unwrap_or("default");
+                ("forge", &spec.repo, &spec.rev, profile, spec.gas, "")
             }
             Check::Script => {
-                let spec = entry.script.ok_or_eyre("no script check")?;
+                let spec = entry.script.as_ref().ok_or_eyre("no script check")?;
                 (
                     "script",
-                    spec.repo,
-                    spec.rev,
-                    "default".into(),
+                    &spec.repo,
+                    &spec.rev,
+                    "default",
                     false,
-                    spec.command,
+                    spec.command.as_str(),
                 )
             }
         };
         let bundle = &self.bundle;
-        check(
+        check!(
             bundle,
             r"ghcr\.io/tempoxyz/tempo-integration@sha256:[0-9a-f]{64}",
             "bundle",
-        )?;
-        wait(
-            Command::new("cosign")
-                .args([
-                    "verify",
-                    "--certificate-identity",
-                    SIGNER,
-                    "--certificate-oidc-issuer",
-                    "https://token.actions.githubusercontent.com",
-                    bundle,
-                ])
-                .spawn()
-                .wrap_err("starting cosign")?,
+        );
+        run(
+            Command::new("cosign").args([
+                "verify",
+                "--certificate-identity",
+                SIGNER,
+                "--certificate-oidc-issuer",
+                "https://token.actions.githubusercontent.com",
+                bundle,
+            ]),
             120,
         )
         .wrap_err("bundle signature verification failed")?;
-        wait(
-            Command::new("docker")
-                .args(["pull", bundle])
-                .spawn()
-                .wrap_err("starting docker")?,
-            300,
-        )
-        .wrap_err("bundle pull failed")?;
+        run(Command::new("docker").args(["pull", bundle]), 300).wrap_err("bundle pull failed")?;
         let fork = output(Command::new("docker").args([
             "inspect",
             "-f",
             r#"{{index .Config.Labels "xyz.tempo.hardfork"}}"#,
             bundle,
         ]))?;
-        check(&fork, "T[0-9]+", "hardfork")?;
+        check!(&fork, "T[0-9]+", "hardfork");
         println!("{} {kind} {fork} {bundle}", entry.name);
 
         let results = tempfile::tempdir()?;
@@ -105,15 +91,14 @@ impl Run {
                 cmd
             };
             ensure!(
-                output(git().args(["rev-parse", "HEAD"]))? == rev,
+                output(git().args(["rev-parse", "HEAD"]))? == *rev,
                 "private checkout does not match pin"
             );
-            wait(
+            run(
                 git()
                     .args(["archive", "--format=tar", "-o"])
                     .arg(dir.join("source.tar"))
-                    .arg(&rev)
-                    .spawn()?,
+                    .arg(rev),
                 120,
             )
             .wrap_err("exporting private checkout")?;
@@ -121,33 +106,6 @@ impl Run {
         // Only the disposable results directory crosses the container boundary.
         fs::set_permissions(&dir, Permissions::from_mode(0o777))?;
         let (logs, writer) = io::pipe()?;
-        let child = Command::new("docker")
-            .args([
-                "run",
-                "--rm",
-                "--cap-drop=ALL",
-                "--security-opt=no-new-privileges",
-                "--pids-limit=1024",
-                "--memory=10g",
-                "-v",
-                &format!("{}:/results", dir.display()),
-                bundle,
-                "bash",
-                "-c",
-                LANE,
-                "lane",
-                kind,
-                &fork,
-                &repo,
-                &rev,
-                &profile,
-                if gas { "true" } else { "false" },
-                &command,
-            ])
-            .stdout(writer.try_clone()?)
-            .stderr(writer)
-            .spawn()
-            .wrap_err("starting protocol lane")?;
         // Prefix both streams so untrusted output cannot issue GitHub workflow commands.
         let printer = std::thread::spawn(move || -> io::Result<()> {
             let mut reader = BufReader::new(logs);
@@ -159,14 +117,40 @@ impl Run {
                     return Ok(());
                 }
                 line.retain(|&b| b != b'\r' && b != b'\n');
-                writeln!(
-                    out,
-                    "| {}",
-                    String::from_utf8_lossy(&line).replace("##[", "# #[")
-                )?;
+                let text = String::from_utf8_lossy(&line);
+                if text.contains("##[") {
+                    writeln!(out, "| {}", text.replace("##[", "# #["))?;
+                } else {
+                    writeln!(out, "| {text}")?;
+                }
             }
         });
-        let result = wait(child, 3600);
+        let result = run(
+            Command::new("docker")
+                .args([
+                    "run",
+                    "--rm",
+                    "--cap-drop=ALL",
+                    "--security-opt=no-new-privileges",
+                    "--pids-limit=1024",
+                    "--memory=10g",
+                    "-v",
+                    &format!("{}:/results", dir.display()),
+                ])
+                .args([bundle, "bash", "-c", LANE, "lane"])
+                .args([
+                    kind,
+                    &fork,
+                    repo,
+                    rev,
+                    profile,
+                    if gas { "true" } else { "false" },
+                    command,
+                ])
+                .stdout(writer.try_clone()?)
+                .stderr(writer),
+            3600,
+        );
         printer
             .join()
             .map_err(|_| eyre::eyre!("log reader failed"))??;
@@ -192,7 +176,10 @@ enum Check {
     Script,
 }
 
-fn wait(mut child: Child, seconds: u64) -> Result<()> {
+fn run(cmd: &mut Command, seconds: u64) -> Result<()> {
+    let mut child = cmd
+        .spawn()
+        .wrap_err_with(|| format!("starting {:?}", cmd.get_program()))?;
     let Some(status) = child.wait_timeout(Duration::from_secs(seconds))? else {
         child.kill()?;
         child.wait()?;
@@ -204,9 +191,7 @@ fn wait(mut child: Child, seconds: u64) -> Result<()> {
 
 fn output(cmd: &mut Command) -> Result<String> {
     let mut file = tempfile::tempfile()?;
-    wait(cmd.stdout(file.try_clone()?).spawn()?, 30)?;
+    run(cmd.stdout(file.try_clone()?), 30)?;
     file.rewind()?;
-    let mut text = String::new();
-    file.take(1024).read_to_string(&mut text)?;
-    Ok(text.trim().to_owned())
+    Ok(io::read_to_string(file.take(1024))?.trim().to_owned())
 }

@@ -8,13 +8,8 @@ use std::{
 use tempfile::{TempDir, tempdir};
 use test_case::test_case;
 
-const FORGE: &str = r#"name = "example"
-owners = ["@example"]
-[forge]
-repo = "https://github.com/example/protocol"
+const SOURCE: &str = r#"repo = "https://github.com/example/protocol"
 rev = "8123456789abcdef0123456789abcdef01234567"
-profile = "default"
-gas = true
 "#;
 const HEADER: &str = "name='example'\nowners=['@example']\n";
 const ADDRESS: &str = "0xABababababababababababababababababababab";
@@ -22,17 +17,35 @@ const LABEL: &str = "[addresses.mainnet]\n'0xABababababababababababababababababa
 const BUNDLE: &str = "ghcr.io/tempoxyz/tempo-integration@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const PATH: &str = "protocols/example/manifest.toml";
 
+fn forge() -> String {
+    format!("{HEADER}[forge]\n{SOURCE}profile = \"default\"\ngas = true\n")
+}
+
 fn cli(root: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_tempo-integration"));
     cmd.current_dir(root);
     cmd
 }
 
+fn write_protocol(dir: &TempDir, name: &str, text: &str) {
+    let path = dir.path().join("protocols").join(name);
+    fs::create_dir_all(&path).unwrap();
+    fs::write(path.join("manifest.toml"), text).unwrap();
+}
+
 fn fixture(text: &str) -> TempDir {
     let dir = tempdir().unwrap();
-    fs::create_dir_all(dir.path().join("protocols/example")).unwrap();
-    fs::write(dir.path().join(PATH), text).unwrap();
+    write_protocol(&dir, "example", text);
     dir
+}
+
+fn validate(dir: &TempDir) -> Output {
+    cli(dir.path()).arg("validate").output().unwrap()
+}
+
+fn plan(text: &str) -> String {
+    let dir = fixture(text);
+    success(cli(dir.path()).arg("plan").output().unwrap())
 }
 
 fn success(output: Output) -> String {
@@ -52,10 +65,8 @@ fn failure(output: Output, expected: &str) {
 
 #[test]
 fn forge_matrix() {
-    let dir = fixture(FORGE);
-    let output = success(cli(dir.path()).arg("plan").output().unwrap());
     assert_eq!(
-        output,
+        plan(&forge()),
         "lanes=[{\"check\":\"forge\",\"lane\":\"baseline\",\"protocol\":\"example\"},{\"check\":\"forge\",\"lane\":\"candidate\",\"protocol\":\"example\"}]\ngas=[\"example\"]\n"
     );
 }
@@ -65,9 +76,8 @@ fn forge_matrix() {
 #[test_case("[shadow]\nenabled=true")]
 #[test_case("[shadow]\nchain='moderato'\ncontracts=['0xabababababababababababababababababababab']")]
 fn no_forge_or_script_jobs(shadow: &str) {
-    let dir = fixture(&format!("{HEADER}{LABEL}{shadow}"));
     assert_eq!(
-        success(cli(dir.path()).arg("plan").output().unwrap()),
+        plan(&format!("{HEADER}{LABEL}{shadow}")),
         "lanes=[]\ngas=[]\n"
     );
 }
@@ -87,10 +97,16 @@ fn no_forge_or_script_jobs(shadow: &str) {
 #[test_case("[shadow]\nchain='moderato'\ncontracts=[]", "invalid contracts")]
 #[test_case("[script]\ncommand='true'", "missing field")]
 fn rejects_invalid_fields(fields: &str, expected: &str) {
-    let dir = fixture(&format!("{HEADER}{fields}"));
-    failure(cli(dir.path()).arg("validate").output().unwrap(), expected);
+    failure(validate(&fixture(&format!("{HEADER}{fields}"))), expected);
 }
 
+#[test_case(
+    "Pool'",
+    "Pool'\n[shadow]\nenabled=false\nchain='mainnet'",
+    "disabled shadow has a chain"
+)]
+#[test_case("0xAB", "0xAG", "invalid address")]
+#[test_case("0xAB", "0XAB", "invalid address")]
 #[test_case("Pool", "", "invalid label")]
 #[test_case("Pool", "Pool\u{202e}", "invalid label")]
 #[test_case(
@@ -106,8 +122,8 @@ fn rejects_invalid_fields(fields: &str, expected: &str) {
     "blocking requires checks"
 )]
 fn rejects_invalid_registration(from: &str, to: &str, expected: &str) {
-    let dir = fixture(&format!("{HEADER}{LABEL}").replace(from, to));
-    failure(cli(dir.path()).arg("validate").output().unwrap(), expected);
+    let text = format!("{HEADER}{LABEL}").replace(from, to);
+    failure(validate(&fixture(&text)), expected);
 }
 
 #[test_case("github.com", "github.com.evil", "invalid repo")]
@@ -119,23 +135,15 @@ fn rejects_invalid_registration(from: &str, to: &str, expected: &str) {
 #[test_case("gas = true", "gas = 'yes'", "invalid type")]
 #[test_case("gas = true", "extra = true", "unknown field")]
 fn rejects_invalid_forge(from: &str, to: &str, expected: &str) {
-    let dir = fixture(&FORGE.replace(from, to));
-    failure(cli(dir.path()).arg("validate").output().unwrap(), expected);
+    failure(validate(&fixture(&forge().replace(from, to))), expected);
 }
 
 #[test]
 fn script_and_shadow() {
-    let source = FORGE
-        .split("profile =")
-        .next()
-        .unwrap()
-        .replace("[forge]", "[script]");
-    let dir = fixture(&format!(
-        "{source}command='forge script Deploy'\n{LABEL}[shadow]\nenabled=true"
-    ));
-    let output = success(cli(dir.path()).arg("plan").output().unwrap());
     assert_eq!(
-        output,
+        plan(&format!(
+            "{HEADER}[script]\n{SOURCE}command='forge script Deploy'\n{LABEL}[shadow]\nenabled=true"
+        )),
         "lanes=[{\"check\":\"script\",\"lane\":\"baseline\",\"protocol\":\"example\"},{\"check\":\"script\",\"lane\":\"candidate\",\"protocol\":\"example\"}]\ngas=[]\n"
     );
 }
@@ -143,61 +151,45 @@ fn script_and_shadow() {
 #[test]
 fn label_only_entries_do_not_count_toward_the_job_limit() {
     let dir = fixture(&format!("{HEADER}{LABEL}"));
+    let forge = forge();
     let add_check = |id| {
-        let path = dir.path().join(format!("protocols/p{id}"));
-        fs::create_dir(&path).unwrap();
-        fs::write(
-            path.join("manifest.toml"),
-            FORGE.replace("example", &format!("p{id}")),
-        )
-        .unwrap();
+        let name = format!("p{id}");
+        write_protocol(&dir, &name, &forge.replace("example", &name));
     };
     for id in 0..48 {
         add_check(id);
     }
-    assert_eq!(
-        success(cli(dir.path()).arg("validate").output().unwrap()),
-        "Validated 49 protocols\n"
-    );
+    assert_eq!(success(validate(&dir)), "Validated 49 protocols\n");
     add_check(48);
-    failure(
-        cli(dir.path()).arg("validate").output().unwrap(),
-        "too many test entries",
-    );
+    failure(validate(&dir), "too many test entries");
 }
 
 #[test]
 fn claims_are_unique_per_chain_and_replay_needs_one_network() {
     let dir = fixture(&format!("{HEADER}{LABEL}"));
-    let other = dir.path().join("protocols/other");
-    fs::create_dir(&other).unwrap();
     let conflict = format!("{HEADER}{LABEL}")
         .replace("example", "other")
         .to_lowercase();
-    let validate = || cli(dir.path()).arg("validate").output().unwrap();
-    fs::write(other.join("manifest.toml"), &conflict).unwrap();
-    failure(validate(), "duplicate address on Mainnet");
-    fs::write(
-        other.join("manifest.toml"),
-        conflict.replace("mainnet", "moderato"),
-    )
-    .unwrap();
-    assert_eq!(success(validate()), "Validated 2 protocols\n");
-    let file = dir.path().join(PATH);
-    fs::write(
-        &file,
-        format!("{HEADER}{LABEL}'{}'='Duplicate'", ADDRESS.to_lowercase()),
-    )
-    .unwrap();
-    failure(validate(), "duplicate address");
+    write_protocol(&dir, "other", &conflict);
+    failure(validate(&dir), "duplicate address on Mainnet");
+    write_protocol(&dir, "other", &conflict.replace("mainnet", "moderato"));
+    assert_eq!(success(validate(&dir)), "Validated 2 protocols\n");
+    let lower = ADDRESS.to_lowercase();
+    for registration in [
+        format!("{LABEL}'{lower}'='Duplicate'"),
+        format!("[shadow]\nchain='mainnet'\ncontracts=['{ADDRESS}','{lower}']"),
+    ] {
+        write_protocol(&dir, "example", &format!("{HEADER}{registration}"));
+        failure(validate(&dir), "duplicate address");
+    }
     let both = format!(
         "{HEADER}{LABEL}[addresses.moderato]\n'0x{:040x}'='Other'\n[shadow]\nenabled=true\n",
         1
     );
-    fs::write(&file, &both).unwrap();
-    failure(validate(), "select a registered shadow chain");
-    fs::write(file, format!("{both}chain='mainnet'")).unwrap();
-    assert_eq!(success(validate()), "Validated 2 protocols\n");
+    write_protocol(&dir, "example", &both);
+    failure(validate(&dir), "select a registered shadow chain");
+    write_protocol(&dir, "example", &format!("{both}chain='mainnet'"));
+    assert_eq!(success(validate(&dir)), "Validated 2 protocols\n");
 }
 
 #[test]
@@ -208,21 +200,21 @@ fn limits_and_symlinks() {
     let text = format!("{HEADER}[addresses.mainnet]\n{labels}");
     let dir = fixture(&text);
     let file = dir.path().join(PATH);
-    let validate = || cli(dir.path()).arg("validate").output().unwrap();
-    assert_eq!(success(validate()), "Validated 1 protocols\n");
+    assert_eq!(success(validate(&dir)), "Validated 1 protocols\n");
     fs::write(&file, format!("{text}[shadow]\nenabled=true")).unwrap();
-    failure(validate(), "invalid contracts");
+    failure(validate(&dir), "invalid contracts");
     fs::write(&file, " ".repeat(16385)).unwrap();
-    failure(validate(), "invalid manifest file");
+    failure(validate(&dir), "invalid manifest file");
     fs::remove_file(&file).unwrap();
     symlink("/dev/null", &file).unwrap();
-    failure(validate(), "invalid manifest file");
+    failure(validate(&dir), "invalid manifest file");
 }
 
 #[test]
 fn review_uses_base_ownership_and_tier() {
-    let dir = fixture(&format!("{HEADER}{LABEL}"));
-    let proposed = fixture(&format!("{HEADER}{LABEL}"));
+    let text = format!("{HEADER}{LABEL}");
+    let dir = fixture(&text);
+    let proposed = fixture(&text);
     fs::write(
         dir.path().join("CODEOWNERS"),
         "* @tempo\n/protocols/example/ @alice\n",
@@ -245,31 +237,30 @@ fn review_uses_base_ownership_and_tier() {
             .unwrap();
         child.wait_with_output().unwrap()
     };
-    let new = proposed.path().join("protocols/new");
-    fs::create_dir(&new).unwrap();
-    fs::write(
-        new.join("manifest.toml"),
-        format!("{HEADER}{LABEL}")
+    write_protocol(
+        &proposed,
+        "new",
+        &text
             .replace("example", "new")
             .replace("mainnet", "moderato"),
-    )
-    .unwrap();
+    );
     assert_eq!(success(review("@new", "protocols/new/manifest.toml")), "");
     assert_eq!(success(review("@alice", PATH)), "");
     failure(review("@mallory", PATH), "author does not own this entry");
-    failure(
-        review("@alice", &format!("{PATH}\0src/main.rs\0")),
-        "outside PRs may update only one protocol",
+    for paths in [
+        format!("{PATH}\0src/main.rs\0"),
+        format!("{PATH}\0protocols/other/README.md"),
+    ] {
+        failure(
+            review("@alice", &paths),
+            "outside PRs may update only one protocol",
+        );
+    }
+    write_protocol(
+        &proposed,
+        "example",
+        &format!("{HEADER}tier='blocking'\n{LABEL}[shadow]\nenabled=true"),
     );
-    failure(
-        review("@alice", &format!("{PATH}\0protocols/other/README.md")),
-        "outside PRs may update only one protocol",
-    );
-    fs::write(
-        proposed.path().join(PATH),
-        format!("{HEADER}tier='blocking'\n{LABEL}[shadow]\nenabled=true"),
-    )
-    .unwrap();
     failure(review("@alice", PATH), "Tempo owns tier");
     assert_eq!(success(review("@tempo", PATH)), "");
 }
@@ -282,11 +273,12 @@ fn executable(root: &Path, name: &str, body: &str) {
 
 #[test]
 fn lane_verifies_before_pull_and_isolates_outputs() {
-    let dir = fixture(FORGE);
+    let dir = fixture(&forge());
     let root = dir.path();
     let run = |bundle: &str| {
         let mut cmd = cli(root);
         cmd.env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .env("EXPECTED_BUNDLE", BUNDLE)
             .args(["run", PATH, "--check", "forge", "--bundle", bundle]);
         cmd
     };
@@ -301,7 +293,7 @@ case "$1" in
     test "$3" = --cap-drop=ALL
     test "$4" = --security-opt=no-new-privileges
     test "$7" = -v
-    test "$9" = 'ghcr.io/tempoxyz/tempo-integration@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+    test "$9" = "$EXPECTED_BUNDLE"
     test "${14}" = forge && test "${15}" = T15
     test "${19}" = true
     echo '##[error]legacy'

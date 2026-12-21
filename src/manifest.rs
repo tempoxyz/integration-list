@@ -1,15 +1,21 @@
-use eyre::{OptionExt, Result, WrapErr, ensure};
-use regex_lite::Regex;
+use eyre::{OptionExt, Result, ensure};
 use serde::Deserialize;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, HashSet},
     fs,
     path::Path,
 };
 
-const SHA: &str = "[0-9a-f]{40}";
-const REPO: &str =
-    r"https://github\.com/[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}";
+// Each constant pattern is compiled once, even across a full registry review.
+macro_rules! check {
+    ($value:expr, $pattern:literal, $field:literal $(,)?) => {{
+        static PATTERN: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+            regex_lite::Regex::new(concat!("^", $pattern, "$")).expect("valid field pattern")
+        });
+        eyre::ensure!(PATTERN.is_match($value), concat!("invalid ", $field));
+    }};
+}
+pub(crate) use check;
 
 /// A single protocol's explorer registration and opt-in checks.
 #[derive(Deserialize)]
@@ -23,7 +29,7 @@ pub(crate) struct Manifest {
     owners: Vec<String>,
     contact: Option<String>,
     /// Explorer labels by network, independent of replay.
-    pub addresses: Option<BTreeMap<Chain, BTreeMap<String, String>>>,
+    addresses: Option<BTreeMap<Chain, BTreeMap<String, String>>>,
     shadow: Option<Shadow>,
     /// Optional public Foundry check.
     pub forge: Option<Forge>,
@@ -32,26 +38,85 @@ pub(crate) struct Manifest {
 }
 
 impl Manifest {
-    /// Read a regular manifest file and verify its name against its directory.
-    pub fn read(path: &Path) -> Result<Self> {
-        let metadata = path
-            .symlink_metadata()
-            .wrap_err_with(|| path.display().to_string())?;
+    /// Validate a manifest and move its explorer claims into the registry-wide set.
+    pub fn read(path: &Path, claims: &mut HashSet<(Chain, [u8; 42])>) -> Result<Self> {
+        let metadata = path.symlink_metadata()?;
         ensure!(
             metadata.is_file() && metadata.len() <= 16384,
             "invalid manifest file"
         );
-        let text = fs::read_to_string(path)?;
-        let entry: Self = toml::from_str(&text).wrap_err_with(|| path.display().to_string())?;
+        let mut entry: Self = toml::from_str(&fs::read_to_string(path)?)?;
         ensure!(
             path.parent()
                 .and_then(Path::file_name)
                 .is_some_and(|name| name == entry.name.as_str()),
             "name must match directory"
         );
-        entry
-            .validate()
-            .wrap_err_with(|| path.display().to_string())?;
+        check!(&entry.name, "[a-z][a-z0-9-]{0,38}", "name");
+        ensure!((1..=8).contains(&entry.owners.len()), "invalid owners");
+        for owner in &entry.owners {
+            check!(owner, "@[a-zA-Z0-9-]{1,39}(/[a-zA-Z0-9_-]{1,64})?", "owner");
+        }
+        if let Some(contact) = &entry.contact {
+            check!(contact, "slack:#[a-z0-9_-]{1,80}", "contact");
+        }
+        ensure!(
+            entry.addresses.as_ref().is_none_or(|nets| !nets.is_empty()),
+            "empty networks"
+        );
+        if !entry.has_checks() {
+            ensure!(entry.addresses.is_some(), "no addresses or checks");
+            ensure!(entry.tier == Tier::Advisory, "blocking requires checks");
+        }
+        let networks = entry.addresses.take().unwrap_or_default();
+        match &entry.shadow {
+            None => {}
+            Some(Shadow::Registered { enabled, chain }) => {
+                if *enabled {
+                    let labels = match chain {
+                        Some(chain) => networks.get(chain),
+                        None if networks.len() == 1 => networks.values().next(),
+                        None => None,
+                    }
+                    .ok_or_eyre("select a registered shadow chain")?;
+                    ensure!(labels.len() <= 64, "invalid contracts");
+                } else {
+                    ensure!(chain.is_none(), "disabled shadow has a chain");
+                }
+            }
+            Some(Shadow::Explicit { chain, contracts }) => {
+                ensure!(
+                    (1..=64).contains(&contracts.len()),
+                    "invalid contracts for {chain:?}"
+                );
+                let mut seen = HashSet::with_capacity(contracts.len());
+                for address in contracts {
+                    ensure!(seen.insert(address_key(address)?), "duplicate address");
+                }
+            }
+        }
+        for (chain, labels) in networks {
+            ensure!(!labels.is_empty(), "empty address list");
+            for (address, label) in labels {
+                ensure!(
+                    claims.insert((chain, address_key(&address)?)),
+                    "duplicate address on {chain:?}: {address}"
+                );
+                check!(&label, "[A-Za-z0-9][A-Za-z0-9 ._()&/+'-]{0,63}", "label");
+                ensure!(label.trim() == label, "invalid label");
+            }
+        }
+        if let Some(forge) = &entry.forge {
+            check_source(&forge.repo, &forge.rev)?;
+            if let Some(profile) = &forge.profile {
+                check!(profile, "[A-Za-z0-9_-]{1,64}", "profile");
+            }
+        }
+        if let Some(script) = &entry.script {
+            check_source(&script.repo, &script.rev)?;
+            check!(&script.command, "[ -~]{1,1024}", "command");
+            ensure!(!script.command.trim().is_empty(), "empty command");
+        }
         Ok(entry)
     }
 
@@ -64,76 +129,6 @@ impl Manifest {
                 Some(Shadow::Explicit { .. } | Shadow::Registered { enabled: true, .. })
             )
     }
-
-    fn validate(&self) -> Result<()> {
-        check(&self.name, "[a-z][a-z0-9-]{0,38}", "name")?;
-        ensure!((1..=8).contains(&self.owners.len()), "invalid owners");
-        for owner in &self.owners {
-            check(owner, "@[a-zA-Z0-9-]{1,39}(/[a-zA-Z0-9_-]{1,64})?", "owner")?;
-        }
-        if let Some(contact) = &self.contact {
-            check(contact, "slack:#[a-z0-9_-]{1,80}", "contact")?;
-        }
-        ensure!(
-            self.addresses.as_ref().is_none_or(|a| !a.is_empty()),
-            "empty networks"
-        );
-        if !self.has_checks() {
-            ensure!(self.addresses.is_some(), "no addresses or checks");
-            ensure!(self.tier == Tier::Advisory, "blocking requires checks");
-        }
-        for labels in self.addresses.iter().flat_map(BTreeMap::values) {
-            ensure!(!labels.is_empty(), "empty address list");
-            unique_addresses(labels.keys())?;
-            for label in labels.values() {
-                check(label, "[A-Za-z0-9][A-Za-z0-9 ._()&/+'-]{0,63}", "label")?;
-                ensure!(label.trim() == label, "invalid label");
-            }
-        }
-        if let Some(shadow) = &self.shadow {
-            match shadow {
-                Shadow::Registered {
-                    enabled: false,
-                    chain,
-                } => ensure!(chain.is_none(), "disabled shadow has a chain"),
-                Shadow::Registered {
-                    enabled: true,
-                    chain,
-                } => {
-                    let networks = self
-                        .addresses
-                        .as_ref()
-                        .ok_or_eyre("select a registered shadow chain")?;
-                    let labels = match chain {
-                        Some(chain) => networks.get(chain),
-                        None if networks.len() == 1 => networks.values().next(),
-                        None => None,
-                    };
-                    let labels = labels.ok_or_eyre("select a registered shadow chain")?;
-                    ensure!(labels.len() <= 64, "invalid contracts");
-                }
-                Shadow::Explicit { chain, contracts } => {
-                    ensure!(
-                        (1..=64).contains(&contracts.len()),
-                        "invalid contracts for {chain:?}"
-                    );
-                    unique_addresses(contracts)?;
-                }
-            }
-        }
-        if let Some(forge) = &self.forge {
-            check_source(&forge.repo, &forge.rev)?;
-            if let Some(profile) = &forge.profile {
-                check(profile, "[A-Za-z0-9_-]{1,64}", "profile")?;
-            }
-        }
-        if let Some(script) = &self.script {
-            check_source(&script.repo, &script.rev)?;
-            check(&script.command, "[ -~]{1,1024}", "command")?;
-            ensure!(!script.command.trim().is_empty(), "empty command");
-        }
-        Ok(())
-    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Deserialize)]
@@ -144,7 +139,7 @@ pub(crate) enum Tier {
     Blocking,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Chain {
     Mainnet,
@@ -190,27 +185,24 @@ pub(crate) struct Script {
 }
 
 fn check_source(repo: &str, rev: &str) -> Result<()> {
-    check(repo, REPO, "repo")?;
-    check(rev, SHA, "rev")
-}
-
-fn unique_addresses<'a>(addresses: impl IntoIterator<Item = &'a String>) -> Result<()> {
-    let mut seen = BTreeSet::new();
-    for address in addresses {
-        check(address, "0x[0-9a-fA-F]{40}", "address")?;
-        ensure!(
-            seen.insert(address.to_ascii_lowercase()),
-            "duplicate address"
-        );
-    }
-    Ok(())
-}
-
-/// Require a full match, including for values passed to external commands.
-pub(crate) fn check(value: &str, pattern: &str, field: &str) -> Result<()> {
-    ensure!(
-        Regex::new(&format!("^{pattern}$"))?.is_match(value),
-        "invalid {field}"
+    check!(
+        repo,
+        r"https://github\.com/[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}",
+        "repo",
     );
+    check!(rev, "[0-9a-f]{40}", "rev");
     Ok(())
+}
+
+fn address_key(value: &str) -> Result<[u8; 42]> {
+    let mut key: [u8; 42] = value
+        .as_bytes()
+        .try_into()
+        .map_err(|_| eyre::eyre!("invalid address"))?;
+    ensure!(
+        key.starts_with(b"0x") && key[2..].iter().all(u8::is_ascii_hexdigit),
+        "invalid address"
+    );
+    key.make_ascii_lowercase();
+    Ok(key)
 }

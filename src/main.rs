@@ -2,11 +2,11 @@ mod lane;
 mod manifest;
 
 use clap::Parser;
-use eyre::{OptionExt, Result, ensure};
-use manifest::{Manifest, Tier};
-use serde_json::json;
+use eyre::{OptionExt, Result, WrapErr, ensure};
+use manifest::Manifest;
+use serde::Serialize;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -20,7 +20,7 @@ enum Cli {
         #[arg(default_value = ".")]
         root: PathBuf,
     },
-    /// Compare a proposed registry against this checkout and read changed paths from git diff -z.
+    /// Compare a proposed registry against this checkout using git diff -z on stdin.
     Review {
         proposed: PathBuf,
         #[arg(long)]
@@ -32,36 +32,82 @@ enum Cli {
     Run(lane::Run),
 }
 
+#[derive(Serialize)]
+struct Lane<'a> {
+    check: &'static str,
+    lane: &'static str,
+    protocol: &'a str,
+}
+
 fn main() -> Result<()> {
     match Cli::parse() {
         Cli::Validate { root } => println!("Validated {} protocols", registry(&root)?.len()),
         Cli::Review { proposed, author } => {
-            let entries = registry(&proposed)?;
+            let proposed = registry(&proposed)?;
             let changed = io::read_to_string(io::stdin())?;
-            review(
-                &author,
-                &fs::read_to_string("CODEOWNERS")?,
-                &changed,
-                &registry(Path::new("."))?,
-                &entries,
-            )?;
+            let owners = fs::read_to_string("CODEOWNERS")?;
+            let base = registry(Path::new("."))?;
+            let owns = |pattern: &str| {
+                owners
+                    .lines()
+                    .rev()
+                    .map(str::split_whitespace)
+                    .find_map(|mut row| (row.next() == Some(pattern)).then_some(row))
+                    .is_some_and(|mut row| row.any(|owner| owner == author))
+            };
+            if owns("*") {
+                return Ok(());
+            }
+            let mut paths = changed.split_terminator('\0').peekable();
+            let name = paths
+                .peek()
+                .copied()
+                .ok_or_eyre("empty PR")?
+                .split('/')
+                .nth(1)
+                .ok_or_eyre("outside PRs may update only one protocol")?;
+            let prefix = format!("protocols/{name}/");
+            ensure!(
+                paths.all(|path| matches!(
+                    path.strip_prefix(&prefix),
+                    Some("manifest.toml" | "README.md")
+                )),
+                "outside PRs may update only one protocol"
+            );
+            let tier =
+                |entries: &[Manifest]| entries.iter().find(|e| e.name == name).map(|e| e.tier);
+            let old = tier(&base);
+            ensure!(
+                tier(&proposed).ok_or_eyre("missing proposed protocol")? == old.unwrap_or_default(),
+                "Tempo owns tier"
+            );
+            ensure!(
+                old.is_none() || owns(&format!("/{prefix}")),
+                "author does not own this entry"
+            );
         }
         Cli::Plan => {
+            let mut entries = registry(Path::new("."))?;
+            entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
             let mut lanes = Vec::new();
             let mut gas = Vec::new();
-            for (name, entry) in registry(Path::new("."))? {
-                for (check, enabled) in [
-                    ("forge", entry.forge.is_some()),
-                    ("script", entry.script.is_some()),
-                ] {
-                    if enabled {
-                        for lane in ["baseline", "candidate"] {
-                            lanes.push(json!({"protocol": name, "check": check, "lane": lane}));
-                        }
+            for entry in &entries {
+                let protocol = entry.name.as_str();
+                let mut add = |check| {
+                    lanes.extend(["baseline", "candidate"].map(|lane| Lane {
+                        check,
+                        lane,
+                        protocol,
+                    }));
+                };
+                if let Some(forge) = &entry.forge {
+                    add("forge");
+                    if forge.gas {
+                        gas.push(protocol);
                     }
                 }
-                if entry.forge.is_some_and(|forge| forge.gas) {
-                    gas.push(name);
+                if entry.script.is_some() {
+                    add("script");
                 }
             }
             println!("lanes={}", serde_json::to_string(&lanes)?);
@@ -72,80 +118,26 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn registry(root: &Path) -> Result<BTreeMap<String, Manifest>> {
+fn registry(root: &Path) -> Result<Vec<Manifest>> {
     let dir = root.join("protocols");
     ensure!(
         dir.symlink_metadata()?.is_dir(),
         "invalid protocols directory"
     );
-    let mut entries = BTreeMap::new();
-    let mut claims = BTreeSet::new();
+    let mut entries = Vec::new();
+    let mut claims = HashSet::new();
     let mut checks = 0;
     for folder in fs::read_dir(dir)? {
         let folder = folder?;
         ensure!(folder.file_type()?.is_dir(), "invalid protocol directory");
         ensure!(entries.len() < 256, "too many protocols");
-        let entry = Manifest::read(&folder.path().join("manifest.toml"))?;
-        for (chain, labels) in entry.addresses.iter().flatten() {
-            for address in labels.keys() {
-                ensure!(
-                    claims.insert((*chain, address.to_ascii_lowercase())),
-                    "duplicate address on {chain:?}: {address}"
-                );
-            }
-        }
+        let path = folder.path().join("manifest.toml");
+        let entry =
+            Manifest::read(&path, &mut claims).wrap_err_with(|| path.display().to_string())?;
         checks += usize::from(entry.has_checks());
         ensure!(checks <= 48, "too many test entries");
-        entries.insert(entry.name.clone(), entry);
+        entries.push(entry);
     }
     ensure!(!entries.is_empty(), "empty registry");
     Ok(entries)
-}
-
-fn review(
-    author: &str,
-    codeowners: &str,
-    changed: &str,
-    base: &BTreeMap<String, Manifest>,
-    proposed: &BTreeMap<String, Manifest>,
-) -> Result<()> {
-    let owns = |pattern: &str| {
-        codeowners
-            .lines()
-            .rev()
-            .map(str::split_whitespace)
-            .find_map(|mut row| {
-                (row.next() == Some(pattern)).then(|| row.any(|owner| owner == author))
-            })
-            .unwrap_or(false)
-    };
-    if owns("*") {
-        return Ok(());
-    }
-    let mut paths = changed.split_terminator('\0');
-    let first = paths.next().ok_or_eyre("empty PR")?;
-    let name = first
-        .strip_prefix("protocols/")
-        .and_then(|path| path.split_once('/'))
-        .map(|(name, _)| name)
-        .ok_or_eyre("outside PRs may update only one protocol")?;
-    let prefix = format!("protocols/{name}/");
-    ensure!(
-        changed.split_terminator('\0').all(|path| matches!(
-            path.strip_prefix(&prefix),
-            Some("manifest.toml" | "README.md")
-        )),
-        "outside PRs may update only one protocol"
-    );
-    let entry = proposed.get(name).ok_or_eyre("missing proposed protocol")?;
-    let old = base.get(name);
-    ensure!(
-        entry.tier == old.map_or(Tier::Advisory, |e| e.tier),
-        "Tempo owns tier"
-    );
-    ensure!(
-        old.is_none() || owns(&format!("/{prefix}")),
-        "author does not own this entry"
-    );
-    Ok(())
 }
