@@ -76,7 +76,9 @@ gas = true
 ```
 
 Set `gas = true` to run `forge snapshot` instead of `forge test`. Use `profile`
-to override the default Foundry profile. Fork tests require public endpoints.
+to override the default Foundry profile. For pre-linked contracts, list
+`libraries` as `path.sol:Library:0x…` strings. The runner sets `RPC_TEMPO` to
+`https://rpc.tempo.xyz`. Fork tests must use public endpoints.
 Empty or fully skipped suites are invalid. See the [Aave manifest](protocols/aave/manifest.toml).
 
 ### RPC scripts

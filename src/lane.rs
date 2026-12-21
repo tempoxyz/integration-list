@@ -78,7 +78,9 @@ impl Run {
                 let profile = spec.profile.as_deref().unwrap_or("default");
                 let mode = if spec.gas { "snapshot" } else { "test" };
                 configure_lane(&image, "forge", fork);
-                docker.args([&spec.repo, &spec.rev, profile, mode]);
+                docker
+                    .args([&spec.repo, &spec.rev, profile, mode])
+                    .arg(spec.libraries.join(","));
                 (&spec.rev, spec.gas)
             }
             Check::Script => {
