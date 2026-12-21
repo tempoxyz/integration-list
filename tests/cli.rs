@@ -341,6 +341,8 @@ fn plans_keep_forge_and_scripts_independent() {
 #[test_case("0", "true" => 0)]
 #[test_case("0", "false" => 10)]
 #[test_case("0", "exit 127" => 1)]
+#[test_case("0", "crash; true" => 10)]
+#[test_case("0", "crash; false" => 10)]
 fn script_distinguishes_setup_from_protocol_failure(genesis_exit: &str, command: &str) -> i32 {
     let dir = tempdir().unwrap();
     let root = dir.path();
@@ -350,8 +352,19 @@ fn script_distinguishes_setup_from_protocol_failure(genesis_exit: &str, command:
         r#"case "$1" in init) mkdir protocol ;; rev-parse) echo rev ;; esac"#,
     );
     executable(root, "tempo-xtask", r#"exit "$GENESIS_EXIT""#);
-    executable(root, "tempo", "exec sleep 5");
-    executable(root, "curl", "echo ok");
+    executable(root, "tempo", "echo $$ > node.pid; exec sleep 5");
+    executable(root, "curl", "test -s node.pid && echo ok");
+    executable(
+        root,
+        "crash",
+        r#"pid=$(cat node.pid)
+kill "$pid"
+for _ in 1 2 3 4 5; do
+    kill -0 "$pid" 2>/dev/null || exit 0
+    sleep 0.02
+done
+exit 127"#,
+    );
     executable(root, "jq", "grep -q ok");
     Command::new("bash")
         .current_dir(root)
@@ -407,6 +420,9 @@ case "$1" in
     case "$image" in ghcr.io/foundry-rs/foundry@sha256:*) ;; *) exit 1 ;; esac
     test "$6" = snapshot
     printf '{"suite":{"test_results":{"test()":{"status":"%s"}}}}' "${TEST_STATUS:-Success}" > "$results/tests.json"
+    if test -n "${REPORT_PADDING:-}"; then
+        printf '%*s' "$REPORT_PADDING" '' >> "$results/tests.json"
+    fi
     if test "${TEST_STATUS:-}" = Failure; then exit 1; fi
     echo '##[error]legacy'
     echo '::error::protocol'
@@ -470,7 +486,12 @@ esac"#,
         forge("T15").env("SYMLINK_SNAPSHOT", "1").output().unwrap(),
         "invalid gas snapshot",
     );
-    let logs = success(forge("T15").output().unwrap());
+    let logs = success(
+        forge("T15")
+            .env("REPORT_PADDING", "8000000")
+            .output()
+            .unwrap(),
+    );
     assert!(logs.ends_with("| # #[error]legacy\n| ::error::protocol\n| ::notice::test\n"));
     assert_eq!(fs::read_to_string(root.join("gas.txt")).unwrap(), "gas\n");
 }

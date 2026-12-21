@@ -35,7 +35,7 @@ else
         jq -e '.result == "0x539"'; then
       status=0
       bash -euo pipefail -c "$command" || status=$?
-      kill -0 "$node"
+      kill -0 "$node" || exit 10
       if ((status >= 126)); then exit 1; fi
       if ((status)); then exit 10; fi
       exit 0

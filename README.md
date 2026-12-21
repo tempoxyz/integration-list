@@ -51,6 +51,7 @@ in your repo. Never include secrets or private RPC URLs.
   each actual node at `ETH_RPC_URL` on chain 1337. The RPC image includes Bash,
   curl, jq and Git. Bring any extra tooling your script needs. Use only dev accounts.
   Exit 0 to pass or 1–125 to fail. Higher exit codes invalidate the run.
+  A node crash during the script always fails the check.
 
 Setup failures invalidate the comparison and never count toward demotion.
 Two passing lanes are compatible. A failed baseline means a broken test.
@@ -95,6 +96,9 @@ to a local repo at `rev`. Git archives exclude untracked files and submodule
 contents. Vendor dependencies in that commit. Private results never affect releases.
 
 ## Maintainers
+
+Digest-only dispatches of `compat.yml` default to `script`. For Forge comparisons,
+send `check=forge` and two hardfork names.
 
 - [Import the ruleset](.github/rulesets/registry.json) in Settings → Rules → Rulesets
   to require up-to-date `validate` and fresh code owner approval. Review the initial

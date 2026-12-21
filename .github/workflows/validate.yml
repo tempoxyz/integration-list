@@ -40,6 +40,7 @@ jobs:
           git fetch --depth 1 origin "$GITHUB_SHA"
           git worktree add --detach proposed FETCH_HEAD
           if [[ $TEMPO_MEMBER == true && $HEAD_REPO == "$GITHUB_REPOSITORY" ]]; then
+            if [[ -f Cargo.toml ]]; then cargo run --locked -- validate proposed; fi
             cd proposed
             cargo run --locked -- validate
           elif [[ $TEMPO_MEMBER == true ]]; then

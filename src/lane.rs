@@ -21,6 +21,8 @@ const SIGNER: &str =
     "https://github.com/tempoxyz/tempo/.github/workflows/integration-bundle.yml@refs/heads/main";
 const LANE_SCRIPT: &str = include_str!("../harness/lane.sh");
 const SETUP_TIMEOUT_SECS: u64 = 2 * 60;
+const MAX_REPORT_BYTES: u64 = 64_000_000;
+const MAX_SNAPSHOT_BYTES: u64 = 8_000_000;
 
 /// Run one protocol check in a digest-pinned container.
 #[derive(Args)]
@@ -146,7 +148,7 @@ impl Run {
         }
         if self.check == Check::Forge {
             let report = dir.join("tests.json");
-            check_output(&report)?;
+            check_output(&report, MAX_REPORT_BYTES)?;
             let suites: HashMap<String, Suite> = serde_json::from_slice(&fs::read(report)?)?;
             let mut passed = false;
             for test in suites
@@ -167,7 +169,7 @@ impl Run {
         ensure!(status.success(), "lane setup failed with {status}");
         if gas {
             let snapshot = dir.join("snapshot");
-            check_output(&snapshot).wrap_err("invalid gas snapshot")?;
+            check_output(&snapshot, MAX_SNAPSHOT_BYTES).wrap_err("invalid gas snapshot")?;
             fs::copy(snapshot, "gas.txt").wrap_err("saving gas snapshot")?;
         }
         Ok(ExitCode::SUCCESS)
@@ -191,13 +193,14 @@ enum Status {
     Skipped,
 }
 
-fn check_output(path: &Path) -> Result<()> {
+fn check_output(path: &Path, max_bytes: u64) -> Result<()> {
     let metadata = path
         .symlink_metadata()
         .wrap_err_with(|| format!("missing {}", path.display()))?;
     ensure!(
-        metadata.is_file() && (1..=8_000_000).contains(&metadata.len()),
-        "invalid lane output"
+        metadata.is_file() && (1..=max_bytes).contains(&metadata.len()),
+        "expected a regular file of 1–{max_bytes} bytes at {}",
+        path.display()
     );
     Ok(())
 }
