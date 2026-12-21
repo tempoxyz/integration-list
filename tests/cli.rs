@@ -139,6 +139,11 @@ fn rejects_invalid_registration(from: &str, to: &str, expected: &str) {
 #[test_case("default", "x;echo", "invalid profile")]
 #[test_case("gas = true", "gas = 'yes'", "invalid type")]
 #[test_case("gas = true", "extra = true", "unknown field")]
+#[test_case(
+    "owners=['@example']",
+    "owners=[]\ntier='blocking'",
+    "owners must include an individual GitHub user"
+)]
 fn rejects_invalid_forge(from: &str, to: &str, expected: &str) {
     failure(validate(&fixture(&forge().replace(from, to))), expected);
 }
@@ -273,6 +278,18 @@ fn review_uses_merged_project_owners_and_tier() {
         &format!("{HEADER}tier='blocking'\n{LABEL}[shadow]\nenabled=true"),
     );
     failure(review("@alice", MANIFEST_PATH), "Tempo owns tier");
+    let pilot = forge().replace("'@example'", "");
+    write_protocol(&proposed, "example", &pilot);
+    failure(
+        review("@alice", MANIFEST_PATH),
+        "only Tempo can leave a project without owners",
+    );
+    write_protocol(&dir, "example", &pilot);
+    write_protocol(&proposed, "example", &text.replace("@example", "@mallory"));
+    failure(
+        review("@mallory", MANIFEST_PATH),
+        "author does not own this entry",
+    );
     write_protocol(&dir, "example", &text.replace("@example", "@mallory"));
     write_protocol(
         &proposed,

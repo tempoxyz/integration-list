@@ -60,15 +60,13 @@ impl Manifest {
             "name must match directory"
         );
         ensure_matches!(&entry.name, "[a-z][a-z0-9-]{0,38}", "name");
-        ensure!(
-            (1..=MAX_OWNERS).contains(&entry.owners.len()),
-            "invalid owners"
-        );
+        ensure!(entry.owners.len() <= MAX_OWNERS, "invalid owners");
         for owner in &entry.owners {
             ensure_matches!(owner, "@[a-zA-Z0-9-]{1,39}(/[a-zA-Z0-9_-]{1,64})?", "owner");
         }
         ensure!(
-            entry.codeowners().next().is_some(),
+            (entry.owners.is_empty() && entry.tier == Tier::Advisory)
+                || entry.codeowners().next().is_some(),
             "owners must include an individual GitHub user"
         );
         if let Some(contact) = &entry.contact {

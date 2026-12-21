@@ -74,6 +74,10 @@ fn main() -> Result<()> {
                 proposed.tier == current.map(|entry| entry.tier).unwrap_or_default(),
                 "Tempo owns tier"
             );
+            ensure!(
+                proposed.codeowners().next().is_some(),
+                "only Tempo can leave a project without owners"
+            );
             if let Some(entry) = current {
                 ensure!(
                     entry

@@ -1,5 +1,5 @@
 name = "aave"
-owners = ["@0xrusowsky"]
+owners = []
 tier = "advisory"
 
 [forge]

@@ -34,6 +34,9 @@ checks the PR author against the **merged** list. Individual owners can update
 their project's contracts, tests and owners in `manifest.toml` and edit its
 `README.md`. Team handles receive alerts only.
 
+Tempo can set `owners = []` for an advisory pilot. Only Tempo members can
+update it until project owners are assigned.
+
 Tempo members can submit changes anywhere and control tiers. The
 [registry ruleset](.github/rulesets/registry.json) requires approval from a
 [Tempo code owner](.github/CODEOWNERS) on every PR, including those from Tempo
