@@ -6,8 +6,12 @@ use std::{
     path::Path,
 };
 
-// Each constant pattern is compiled once, even across a full registry review.
-macro_rules! check {
+const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
+const MAX_OWNERS: usize = 8;
+const MAX_SHADOW_CONTRACTS: usize = 64;
+
+/// Require a full match, including for fields passed to external commands.
+macro_rules! ensure_matches {
     ($value:expr, $pattern:literal, $field:literal $(,)?) => {{
         static PATTERN: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
             regex_lite::Regex::new(concat!("^", $pattern, "$")).expect("valid field pattern")
@@ -15,7 +19,7 @@ macro_rules! check {
         eyre::ensure!(PATTERN.is_match($value), concat!("invalid ", $field));
     }};
 }
-pub(crate) use check;
+pub(crate) use ensure_matches;
 
 /// A single protocol's explorer registration and opt-in checks.
 #[derive(Deserialize)]
@@ -26,10 +30,13 @@ pub(crate) struct Manifest {
     /// Only Tempo can promote a protocol to blocking.
     #[serde(default)]
     pub tier: Tier,
+    /// GitHub users or teams to notify on regressions.
     owners: Vec<String>,
+    /// Opt in to the protocol's preconfigured Slack route.
     contact: Option<String>,
     /// Explorer labels by network, independent of replay.
     addresses: Option<BTreeMap<Chain, BTreeMap<String, String>>>,
+    /// Replay registered addresses or an explicit contract list on one chain.
     shadow: Option<Shadow>,
     /// Optional public Foundry check.
     pub forge: Option<Forge>,
@@ -38,11 +45,11 @@ pub(crate) struct Manifest {
 }
 
 impl Manifest {
-    /// Validate a manifest and move its explorer claims into the registry-wide set.
-    pub fn read(path: &Path, claims: &mut HashSet<(Chain, [u8; 42])>) -> Result<Self> {
+    /// Validate and reserve addresses per chain. Errors can leave partial claims.
+    pub fn read_and_claim(path: &Path, claims: &mut HashSet<(Chain, AddressKey)>) -> Result<Self> {
         let metadata = path.symlink_metadata()?;
         ensure!(
-            metadata.is_file() && metadata.len() <= 16384,
+            metadata.is_file() && metadata.len() <= MAX_MANIFEST_BYTES,
             "invalid manifest file"
         );
         let mut entry: Self = toml::from_str(&fs::read_to_string(path)?)?;
@@ -52,13 +59,16 @@ impl Manifest {
                 .is_some_and(|name| name == entry.name.as_str()),
             "name must match directory"
         );
-        check!(&entry.name, "[a-z][a-z0-9-]{0,38}", "name");
-        ensure!((1..=8).contains(&entry.owners.len()), "invalid owners");
+        ensure_matches!(&entry.name, "[a-z][a-z0-9-]{0,38}", "name");
+        ensure!(
+            (1..=MAX_OWNERS).contains(&entry.owners.len()),
+            "invalid owners"
+        );
         for owner in &entry.owners {
-            check!(owner, "@[a-zA-Z0-9-]{1,39}(/[a-zA-Z0-9_-]{1,64})?", "owner");
+            ensure_matches!(owner, "@[a-zA-Z0-9-]{1,39}(/[a-zA-Z0-9_-]{1,64})?", "owner");
         }
         if let Some(contact) = &entry.contact {
-            check!(contact, "slack:#[a-z0-9_-]{1,80}", "contact");
+            ensure_matches!(contact, "slack:#[a-z0-9_-]{1,80}", "contact");
         }
         ensure!(
             entry.addresses.as_ref().is_none_or(|nets| !nets.is_empty()),
@@ -71,22 +81,27 @@ impl Manifest {
         let networks = entry.addresses.take().unwrap_or_default();
         match &entry.shadow {
             None => {}
-            Some(Shadow::Registered { enabled, chain }) => {
-                if *enabled {
-                    let labels = match chain {
-                        Some(chain) => networks.get(chain),
-                        None if networks.len() == 1 => networks.values().next(),
-                        None => None,
-                    }
-                    .ok_or_eyre("select a registered shadow chain")?;
-                    ensure!(labels.len() <= 64, "invalid contracts");
-                } else {
-                    ensure!(chain.is_none(), "disabled shadow has a chain");
+            Some(Shadow::Registered {
+                enabled: false,
+                chain,
+            }) => {
+                ensure!(chain.is_none(), "disabled shadow has a chain");
+            }
+            Some(Shadow::Registered {
+                enabled: true,
+                chain,
+            }) => {
+                let labels = match chain {
+                    Some(chain) => networks.get(chain),
+                    None if networks.len() == 1 => networks.values().next(),
+                    None => None,
                 }
+                .ok_or_eyre("select a registered shadow chain")?;
+                ensure!(labels.len() <= MAX_SHADOW_CONTRACTS, "invalid contracts");
             }
             Some(Shadow::Explicit { chain, contracts }) => {
                 ensure!(
-                    (1..=64).contains(&contracts.len()),
+                    (1..=MAX_SHADOW_CONTRACTS).contains(&contracts.len()),
                     "invalid contracts for {chain:?}"
                 );
                 let mut seen = HashSet::with_capacity(contracts.len());
@@ -102,25 +117,25 @@ impl Manifest {
                     claims.insert((chain, address_key(&address)?)),
                     "duplicate address on {chain:?}: {address}"
                 );
-                check!(&label, "[A-Za-z0-9][A-Za-z0-9 ._()&/+'-]{0,63}", "label");
+                ensure_matches!(&label, "[A-Za-z0-9][A-Za-z0-9 ._()&/+'-]{0,63}", "label");
                 ensure!(label.trim() == label, "invalid label");
             }
         }
         if let Some(forge) = &entry.forge {
             check_source(&forge.repo, &forge.rev)?;
             if let Some(profile) = &forge.profile {
-                check!(profile, "[A-Za-z0-9_-]{1,64}", "profile");
+                ensure_matches!(profile, "[A-Za-z0-9_-]{1,64}", "profile");
             }
         }
         if let Some(script) = &entry.script {
             check_source(&script.repo, &script.rev)?;
-            check!(&script.command, "[ -~]{1,1024}", "command");
+            ensure_matches!(&script.command, "[ -~]{1,1024}", "command");
             ensure!(!script.command.trim().is_empty(), "empty command");
         }
         Ok(entry)
     }
 
-    /// Whether this entry counts toward the compatibility job limit.
+    /// Whether this protocol counts toward the limit on entries with checks.
     pub fn has_checks(&self) -> bool {
         self.forge.is_some()
             || self.script.is_some()
@@ -131,6 +146,9 @@ impl Manifest {
     }
 }
 
+type AddressKey = [u8; 42];
+
+/// Release policy requested by the registry. Blocking also requires approval and qualification.
 #[derive(Clone, Copy, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Tier {
@@ -139,6 +157,7 @@ pub(crate) enum Tier {
     Blocking,
 }
 
+/// Network shared by explorer labels and shadow replay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Chain {
@@ -159,10 +178,11 @@ enum Shadow {
     },
 }
 
+/// Run Foundry tests against both signed bundles.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Forge {
-    /// Public GitHub repository fetched in the isolated container.
+    /// GitHub repository fetched unless a local checkout is supplied.
     pub repo: String,
     /// Full commit SHA shared with the optional private checkout.
     pub rev: String,
@@ -173,10 +193,11 @@ pub(crate) struct Forge {
     pub gas: bool,
 }
 
+/// Run a deployment command against a fresh local node in each lane.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Script {
-    /// Public GitHub repository fetched in the isolated container.
+    /// GitHub repository fetched unless a local checkout is supplied.
     pub repo: String,
     /// Full commit SHA shared with the optional private checkout.
     pub rev: String,
@@ -185,17 +206,17 @@ pub(crate) struct Script {
 }
 
 fn check_source(repo: &str, rev: &str) -> Result<()> {
-    check!(
+    ensure_matches!(
         repo,
         r"https://github\.com/[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}",
         "repo",
     );
-    check!(rev, "[0-9a-f]{40}", "rev");
+    ensure_matches!(rev, "[0-9a-f]{40}", "rev");
     Ok(())
 }
 
-fn address_key(value: &str) -> Result<[u8; 42]> {
-    let mut key: [u8; 42] = value
+fn address_key(value: &str) -> Result<AddressKey> {
+    let mut key: AddressKey = value
         .as_bytes()
         .try_into()
         .map_err(|_| eyre::eyre!("invalid address"))?;

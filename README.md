@@ -1,5 +1,6 @@
 # integration-list
-First-class Tempo integrations: protocols list their contracts, tests and contacts to get explorer labels and release compatibility checks
+
+Register explorer labels, opt into compatibility checks, or do both.
 
 ## Register explorer labels
 
@@ -16,15 +17,15 @@ owners = ["@example"]
 ```
 
 Use `[addresses.moderato]` for testnet. You can list both networks. Addresses
-are unique per network, ignoring case. Labels are 1–64 characters, start with
-a letter or digit, and use plain ASCII. Include the protocol name in the label.
+are unique per network, ignoring case. Labels start with an ASCII letter or digit
+and can contain up to 64 characters. Use ASCII letters, digits, spaces and
+`._()&/+'-`. Trailing spaces are invalid. Include the protocol name in the label.
 Link your project's deployment records in the PR so a maintainer can verify
 the claim. Once merged, the explorer picks up the labels on its next refresh.
 A label doesn't verify token status or contract source.
 
-That's all you need for labels. No repository pin, tier, tests or replay is
-required. A maintainer registers individual contributors in
-`CODEOWNERS` before their next update.
+Labels require no repository pin, tier, tests or replay. A maintainer registers
+individual contributors in `CODEOWNERS` before their next update.
 
 ## Opt into compatibility checks
 
@@ -64,11 +65,11 @@ well-known dev accounts and never send funds to them.
 | Pass | Fail | Breaking change |
 | Fail | Either | Broken test |
 
-Only a breaking change for a Tempo-approved blocking entry can trigger a
-protocol hold. Tempo also requires a separate network-wide shadow replay
-for releases, regardless of which protocols have registered.
-Contact the Tempo team to review any questionable finding. A broken baseline
-for three consecutive nights drops a blocking protocol back to advisory.
+A breaking change can hold a release only after 30 consecutive compatible
+nights, Tempo approval and a `blocking` tier. Three consecutive nights with
+a broken baseline revoke the approval and reset qualification. The manifest
+tier stays unchanged. Network-wide shadow replay is a separate release check.
+Contact the Tempo team to review any questionable finding.
 
 ## Local CLI
 

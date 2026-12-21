@@ -15,7 +15,7 @@ const HEADER: &str = "name='example'\nowners=['@example']\n";
 const ADDRESS: &str = "0xABababababababababababababababababababab";
 const LABEL: &str = "[addresses.mainnet]\n'0xABababababababababababababababababababab'='Pool'\n";
 const BUNDLE: &str = "ghcr.io/tempoxyz/tempo-integration@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-const PATH: &str = "protocols/example/manifest.toml";
+const MANIFEST_PATH: &str = "protocols/example/manifest.toml";
 
 fn forge() -> String {
     format!("{HEADER}[forge]\n{SOURCE}profile = \"default\"\ngas = true\n")
@@ -139,7 +139,7 @@ fn rejects_invalid_forge(from: &str, to: &str, expected: &str) {
 }
 
 #[test]
-fn script_and_shadow() {
+fn shadow_adds_no_jobs_to_the_script_matrix() {
     assert_eq!(
         plan(&format!(
             "{HEADER}[script]\n{SOURCE}command='forge script Deploy'\n{LABEL}[shadow]\nenabled=true"
@@ -193,17 +193,21 @@ fn claims_are_unique_per_chain_and_replay_needs_one_network() {
 }
 
 #[test]
-fn limits_and_symlinks() {
+fn replay_limit_applies_only_when_enabled() {
     let labels: String = (0..65)
         .map(|i| format!("'0x{i:040x}'='Pool {i}'\n"))
         .collect();
     let text = format!("{HEADER}[addresses.mainnet]\n{labels}");
     let dir = fixture(&text);
-    let file = dir.path().join(PATH);
     assert_eq!(success(validate(&dir)), "Validated 1 protocols\n");
-    fs::write(&file, format!("{text}[shadow]\nenabled=true")).unwrap();
+    write_protocol(&dir, "example", &format!("{text}[shadow]\nenabled=true"));
     failure(validate(&dir), "invalid contracts");
-    fs::write(&file, " ".repeat(16385)).unwrap();
+}
+
+#[test]
+fn rejects_oversized_and_symlinked_manifests() {
+    let dir = fixture(&" ".repeat(16 * 1024 + 1));
+    let file = dir.path().join(MANIFEST_PATH);
     failure(validate(&dir), "invalid manifest file");
     fs::remove_file(&file).unwrap();
     symlink("/dev/null", &file).unwrap();
@@ -245,11 +249,14 @@ fn review_uses_base_ownership_and_tier() {
             .replace("mainnet", "moderato"),
     );
     assert_eq!(success(review("@new", "protocols/new/manifest.toml")), "");
-    assert_eq!(success(review("@alice", PATH)), "");
-    failure(review("@mallory", PATH), "author does not own this entry");
+    assert_eq!(success(review("@alice", MANIFEST_PATH)), "");
+    failure(
+        review("@mallory", MANIFEST_PATH),
+        "author does not own this entry",
+    );
     for paths in [
-        format!("{PATH}\0src/main.rs\0"),
-        format!("{PATH}\0protocols/other/README.md"),
+        format!("{MANIFEST_PATH}\0src/main.rs\0"),
+        format!("{MANIFEST_PATH}\0protocols/other/README.md"),
     ] {
         failure(
             review("@alice", &paths),
@@ -261,8 +268,8 @@ fn review_uses_base_ownership_and_tier() {
         "example",
         &format!("{HEADER}tier='blocking'\n{LABEL}[shadow]\nenabled=true"),
     );
-    failure(review("@alice", PATH), "Tempo owns tier");
-    assert_eq!(success(review("@tempo", PATH)), "");
+    failure(review("@alice", MANIFEST_PATH), "Tempo owns tier");
+    assert_eq!(success(review("@tempo", MANIFEST_PATH)), "");
 }
 
 fn executable(root: &Path, name: &str, body: &str) {
@@ -279,7 +286,7 @@ fn lane_verifies_before_pull_and_isolates_outputs() {
         let mut cmd = cli(root);
         cmd.env("PATH", format!("{}:/usr/bin:/bin", root.display()))
             .env("EXPECTED_BUNDLE", BUNDLE)
-            .args(["run", PATH, "--check", "forge", "--bundle", bundle]);
+            .args(["run", MANIFEST_PATH, "--check", "forge", "--bundle", bundle]);
         cmd
     };
     executable(root, "cosign", "echo \"$@\" > verification; exit 1");
@@ -299,7 +306,7 @@ case "$1" in
     echo '##[error]legacy'
     echo '::error::protocol'
     printf '\r::notice::test\n' >&2
-    if test -n "${BAD:-}"; then ln -s /etc/passwd "${8%:/results}/snapshot"; else echo gas > "${8%:/results}/snapshot"; fi ;;
+    if test -n "${SYMLINK_SNAPSHOT:-}"; then ln -s /etc/passwd "${8%:/results}/snapshot"; else echo gas > "${8%:/results}/snapshot"; fi ;;
 esac"#,
     );
     failure(
@@ -328,7 +335,7 @@ esac"#,
         "pull\ninspect\n"
     );
     failure(
-        run(BUNDLE).env("BAD", "1").output().unwrap(),
+        run(BUNDLE).env("SYMLINK_SNAPSHOT", "1").output().unwrap(),
         "invalid gas snapshot",
     );
     let logs = success(run(BUNDLE).output().unwrap());

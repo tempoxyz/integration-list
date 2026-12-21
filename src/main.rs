@@ -11,6 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const MAX_PROTOCOLS: usize = 256;
+const MAX_TEST_ENTRIES: usize = 48;
+
 /// Validate Tempo integrations and run isolated compatibility checks.
 #[derive(Parser)]
 #[command(version)]
@@ -45,10 +48,10 @@ fn main() -> Result<()> {
         Cli::Review { proposed, author } => {
             let proposed = registry(&proposed)?;
             let changed = io::read_to_string(io::stdin())?;
-            let owners = fs::read_to_string("CODEOWNERS")?;
+            let codeowners = fs::read_to_string("CODEOWNERS")?;
             let base = registry(Path::new("."))?;
             let owns = |pattern: &str| {
-                owners
+                codeowners
                     .lines()
                     .rev()
                     .map(str::split_whitespace)
@@ -74,15 +77,20 @@ fn main() -> Result<()> {
                 )),
                 "outside PRs may update only one protocol"
             );
-            let tier =
-                |entries: &[Manifest]| entries.iter().find(|e| e.name == name).map(|e| e.tier);
-            let old = tier(&base);
+            let tier = |entries: &[Manifest]| {
+                entries
+                    .iter()
+                    .find(|entry| entry.name == name)
+                    .map(|entry| entry.tier)
+            };
+            let base_tier = tier(&base);
+            let proposed_tier = tier(&proposed).ok_or_eyre("missing proposed protocol")?;
             ensure!(
-                tier(&proposed).ok_or_eyre("missing proposed protocol")? == old.unwrap_or_default(),
+                proposed_tier == base_tier.unwrap_or_default(),
                 "Tempo owns tier"
             );
             ensure!(
-                old.is_none() || owns(&format!("/{prefix}")),
+                base_tier.is_none() || owns(&format!("/{prefix}")),
                 "author does not own this entry"
             );
         }
@@ -126,16 +134,16 @@ fn registry(root: &Path) -> Result<Vec<Manifest>> {
     );
     let mut entries = Vec::new();
     let mut claims = HashSet::new();
-    let mut checks = 0;
+    let mut test_entries = 0;
     for folder in fs::read_dir(dir)? {
         let folder = folder?;
         ensure!(folder.file_type()?.is_dir(), "invalid protocol directory");
-        ensure!(entries.len() < 256, "too many protocols");
+        ensure!(entries.len() < MAX_PROTOCOLS, "too many protocols");
         let path = folder.path().join("manifest.toml");
-        let entry =
-            Manifest::read(&path, &mut claims).wrap_err_with(|| path.display().to_string())?;
-        checks += usize::from(entry.has_checks());
-        ensure!(checks <= 48, "too many test entries");
+        let entry = Manifest::read_and_claim(&path, &mut claims)
+            .wrap_err_with(|| path.display().to_string())?;
+        test_entries += usize::from(entry.has_checks());
+        ensure!(test_entries <= MAX_TEST_ENTRIES, "too many test entries");
         entries.push(entry);
     }
     ensure!(!entries.is_empty(), "empty registry");
