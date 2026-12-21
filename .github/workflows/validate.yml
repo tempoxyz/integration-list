@@ -8,11 +8,27 @@ jobs:
   validate:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      TEMPO_MEMBER: "false"
+      PR_AUTHOR: ${{ github.event.pull_request.user.login }}
     steps:
+      - name: Check Tempo membership
+        if: github.repository_owner == 'tempoxyz'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTHOR_ID: ${{ github.event.pull_request.user.id }}
+        run: |
+          set -euo pipefail
+          # Private members can appear as NONE in PR events. Tempo grants all members write access.
+          collaborators="repos/$GITHUB_REPOSITORY/collaborators"
+          writer_id=$(gh api "$collaborators/$PR_AUTHOR/permission" --jq '.user | select(.permissions.push) | .id')
+          if [[ "$writer_id" == "$AUTHOR_ID" ]]; then
+            member=$(gh api --paginate --slurp "$collaborators?affiliation=outside&per_page=100" |
+              jq --argjson author "$AUTHOR_ID" 'all(.[][]; .id != $author)')
+            echo "TEMPO_MEMBER=$member" >> "$GITHUB_ENV"
+          fi
       - name: Validate the proposed tree using base policy
         env:
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          TEMPO_MEMBER: ${{ github.repository_owner == 'tempoxyz' && github.event.pull_request.author_association == 'MEMBER' }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
