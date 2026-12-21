@@ -1,36 +1,37 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source "$(dirname "$0")/risk-steward.sh"
+cd "$(dirname "$0")/../.."
+source harness/regressions.sh
 
-dir=$(mktemp -d)
-trap 'rm -rf "$dir"' EXIT
-for fork in T16 T17; do
-  tempo-xtask generate-genesis --no-dkg-in-genesis --accounts 10 --hardfork "$fork" --output "$dir/$fork" >/dev/null
-done
+input=$(deployment_input 0xb7fac3eaed4ac7d2c3167a30fefa5ab82b7ecec7445af723ecdc93f0e5527373 \
+  f7751b0ccd105b27aa4a7aef83d4f62b0ea89a48f28ce9012e6e288b03fb62c7)
+sender=0x26d595dddbad81bf976ef6f24686a12a800b141f
+overrides="{\"$sender\":{\"nonce\":\"0x6\"}}"
+call="{\"from\":\"$sender\",\"input\":\"$input\"}"
 
-run() (
-  fork=$1
-  expected=$2
-  shift 2
-  data=$(mktemp -d "$dir/node.XXXXXXXX")
-  tempo node --dev --chain "$dir/$fork/genesis.json" --datadir "$data" --http --with-unused-ports \
-    --ipcdisable --disable-discovery --color never "$@" >"$data/log" 2>&1 &
-  node=$!
-  trap 'kill "$node" 2>/dev/null || true; wait "$node" || true' EXIT
+estimate_gas() {
+  rpc "$ETH_RPC_URL" eth_estimateGas "[$call,\"latest\",$overrides]"
+}
 
-  local url=
-  for _ in {1..60}; do
-    kill -0 "$node" || break
-    url=$(sed -nE 's|.*RPC HTTP server started url=(127\.0\.0\.1:[0-9]+)$|http://\1|p' "$data/log")
-    [[ -n $url ]] && break
-    sleep 0.5
-  done
-  [[ -n $url ]] || { tail "$data/log" >&2; exit 1; }
-  rpc "$url" tempo_forkSchedule '[]' | jq -e --arg fork "$fork" '.result.active == $fork' >/dev/null
-  printf '%s %s: ' "$fork" "${*:-default}"
-  check_deployment "$url" "$expected"
-)
+expect_cap() {
+  estimate_gas | jq -er '.error | select(.code == -32003 and .message == "out of gas: gas required exceeds: 50000000") | .message'
+}
 
-run T16 success
-run T17 expect-cap
-run T17 success --rpc.gascap 100000000
+check_deployment() {
+  estimate=$(estimate_gas | jq -er '.result // error(.error.message)')
+  block=$(jq -cn --argjson call "$call" --arg gas "$estimate" --argjson state "$overrides" \
+    '{stateOverrides:$state,calls:[$call + {gas:$gas}]}')
+  result=$(rpc "$ETH_RPC_URL" eth_simulateV1 "[{\"blockStateCalls\":[$block]},\"latest\"]" |
+    jq -ec '.result[0].calls[0] | select(.status == "0x1" and .gasUsed)')
+  verify_code "$(jq -r .returnData <<<"$result")" ad091bc4c1f26f67077631a62cb30913454afb7b90f74c6182b84b1be40f4adf runtime
+  printf 'Risk Steward: %d gas used, %d estimated\n' "$(jq -r .gasUsed <<<"$result")" "$estimate"
+}
+
+if [[ ${1:-} == --check ]]; then
+  check_deployment
+else
+  use_tempo e6d5af8f02c11275a1b78022b2ff8dadd1f6e32b
+  with_node T16 check_deployment
+  with_node T17 expect_cap
+  with_node T17 check_deployment --rpc.gascap 100000000
+fi

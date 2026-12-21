@@ -139,6 +139,21 @@ tempo-integration run protocols/example/manifest.toml --check script --bundle "$
 The CLI exits with 10 for protocol failures. Successful snapshots write `gas.txt`.
 The [compatibility workflow](.github/workflows/compat.yml) compares gas when both runs pass.
 
+### Reproduce a regression
+
+Run `./regressions aave` for [both Aave cases](protocols/aave/README.md#run-both-regressions).
+To add a project locally, put one Bash script per case in `tests/<project>/` and
+run `./regressions <project>`. No manifest or runner edits are needed.
+
+The runner executes every top-level `*.sh` in that directory in parallel from the
+repo root. Exit zero only when the expected behavior is verified. Put helpers in
+a subdirectory. Only run reviewed scripts on a disposable machine without credentials.
+These local checks run outside registry CI and release gates.
+
+Source [harness/regressions.sh](harness/regressions.sh) to load pinned deployment
+bytecode, run a script in the pinned [Forge container](tests/aave/hub.sh), or
+start a [fresh Tempo node](tests/aave/t17.sh) for a specific fork.
+
 ## Private CI
 
 Check out your manifest on a disposable GitHub-hosted Ubuntu runner. Pin the
