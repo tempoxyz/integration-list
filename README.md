@@ -1,11 +1,14 @@
-# integration-list
+# Tempo integration registry
 
-Register explorer labels, opt into compatibility checks, or do both.
+Register contract addresses for the Tempo explorer, test your protocol against
+Tempo upgrades, or do both. **Labels alone require no tests or source repository.**
 
-## Register explorer labels
+[Register a project](#register-a-project) · [Add checks](#optional-checks) · [Run locally](#run-locally) · [Private CI](#private-ci) · [Maintainers](#maintainers)
 
-Open a PR adding `protocols/<name>/manifest.toml` and link your deployment
-records. Match the lowercase folder name. Labels alone require no tests or repo pin.
+## Register a project
+
+Create `protocols/<name>/manifest.toml`. Replace the sample values in this
+example for `protocols/example/manifest.toml`.
 
 ```toml
 name = "example"
@@ -16,89 +19,149 @@ owners = ["@alice", "@bob"]
 "0x2222222222222222222222222222222222222222" = "Example Oracle"
 ```
 
-Use `[addresses.moderato]` for testnet. You can list both networks. Addresses
-must be unique per network, ignoring case. Labels allow 1–64 ASCII letters,
-digits, spaces and `._()&/+'-`. Start with a letter or digit, omit trailing
-spaces and include the protocol name. Labels appear on the next explorer
-refresh after merge and do not verify token status or contract source.
+- **Name** must match the directory. Start with a lowercase letter and use up
+  to 39 lowercase letters, digits or hyphens.
+- **Owners** can include up to eight GitHub handles, with at least one individual.
+  Team handles receive alerts only.
+- **Addresses** must be unique per network across the registry, ignoring case.
+  Use `[addresses.moderato]` for testnet. You can include both networks.
+- **Labels** should include the project name. Use 1–64 ASCII letters, digits,
+  spaces or `._()&/+'-`. Start with a letter or digit and omit trailing spaces.
+  Labels do not verify tokens or contract source.
 
-## Project owners
+Run `cargo run --locked -- validate` from the repository root to check all
+manifests without executing protocol code. Keep each manifest within 16 KiB.
+Open one PR per project and link deployment records and proof of ownership.
 
-Anyone can submit a new registration. List up to eight GitHub handles, including
-at least one individual. Only individuals in the merged `owners` list can propose
-updates to that project's manifest and README from outside Tempo. Team handles
-receive alerts only. Project ownership grants no write, approval or merge rights.
+### Who can make changes?
 
-Tempo members can update any project, set tiers and reserve advisory pilots
-with `owners = []`. Every PR needs [Tempo code owner](.github/CODEOWNERS) review.
+Anyone can propose a new project. For updates, CI checks external PR authors
+against the **merged** `owners` list. An owner may change their project's manifest
+and README, including contracts, tests and owners. This grants no repository permissions.
+
+[Tempo code owners](.github/CODEOWNERS) review registry changes. Tempo members
+can update any project, set release tiers and reserve advisory pilots with `owners = []`.
 
 ## Optional checks
 
-Add any combination to your manifest. Checks can run without labels, as in
-the [Aave pilot](protocols/aave/manifest.toml). For Forge and scripts, set
-`repo` to a GitHub URL and `rev` to a full lowercase commit SHA. Keep code
-in your repo. Never include secrets or private RPC URLs.
+Append any combination of these sections, with or without labels. For public
+Forge and script checks, set `repo` to a public GitHub URL and `rev` to a full
+lowercase commit SHA. Update `rev` by PR. Never include secrets or private URLs.
 
-- `[shadow]` — Set `enabled = true` to replay registered addresses. Select `chain`
-  if both networks are listed. For a custom list, replace `enabled` with `chain`
-  and `contracts`. Replay accepts up to 64 addresses on one chain per project.
-  Findings apply to whole blocks. Missing coverage and uncaptured reads are inconclusive.
-- `[forge]` — Both lanes run `forge test` with `profile = "default"` unless overridden.
-  Set `gas = true` to also run `forge snapshot`. Gas diffs are diagnostic.
-  Fork tests require public endpoints.
-- `[script]` — Each lane runs `command` against a fresh node at `ETH_RPC_URL` on
-  chain 1337, e.g. `command = "forge script script/Deploy.s.sol --broadcast"`.
-  Use only dev accounts and never send funds to them.
+### Shadow replay
 
-Two passing lanes are compatible. A failed baseline means a broken test.
-A candidate-only failure is breaking. Entries default to `advisory`. A release
-hold requires a breaking change, 30 consecutive compatible nights, Tempo
-approval and a `blocking` tier. Three consecutive nights with a broken baseline
-revoke approval and reset qualification without editing the tier. Network-wide
-replay remains a separate release check.
+Replay recent blocks touching the registered contracts. Replay uses the sole
+registered network or defaults to mainnet when both are listed.
 
-## Local CLI
+```toml
+[shadow]
+enabled = true
+```
 
-Use Rust 1.89+ on Linux or macOS. Running a protocol also requires Docker,
-Cosign and a signed Tempo integration image digest in `BUNDLE`.
+For a subset or unlabeled contracts, replace `enabled` with
+`contracts = ["0x1111111111111111111111111111111111111111"]`. Explicit lists
+default to mainnet. Add `chain = "moderato"` to either form for testnet.
+Watch up to 64 addresses on one network. Findings apply to whole blocks.
+
+### Forge tests and gas snapshots
+
+Compare hardforks using the same [pinned Forge image](harness/forge.toml) and fuzz seed.
+Forge executes its embedded Tempo revision. Results are always advisory.
+
+```toml
+[forge]
+repo = "https://github.com/example/protocol"
+rev = "0123456789abcdef0123456789abcdef01234567"
+gas = true
+```
+
+Set `gas = true` to run `forge snapshot` instead of `forge test`. Use `profile`
+to override the default Foundry profile. Fork tests require public endpoints.
+Empty or fully skipped suites are invalid. See the [Aave manifest](protocols/aave/manifest.toml).
+
+### RPC scripts
+
+Test exact node revisions using signed Tempo bundles. Each script runs from the
+repository root against a fresh dev chain at `ETH_RPC_URL` with chain ID `1337`.
+
+```toml
+[script]
+repo = "https://github.com/example/protocol"
+rev = "0123456789abcdef0123456789abcdef01234567"
+command = "bash scripts/check.sh"
+```
+
+The bundle includes Bash, curl, jq and Git. Supply any other tools your script
+needs. Use only dev accounts. Exit 0 to pass or 1–125 to fail. Higher exit codes
+invalidate the run. A node crash during the script fails the check.
+
+### Results and release policy
+
+| Result | Meaning |
+| --- | --- |
+| Compatible | Both runs passed, or replay found no regression with sufficient coverage. |
+| Broken | The baseline failed. Investigate it before comparing revisions. |
+| Breaking | Only the candidate failed, or replay found a regression. |
+| Inconclusive | Replay had insufficient coverage, such as no matching blocks. |
+| Invalid run | Setup failed or evidence was missing. Fix the cause and retry. |
+
+Checks start as advisory. Only scripts and shadow replay can hold a release,
+after 30 consecutive compatible nights, Tempo approval and `tier = "blocking"`.
+Three consecutive broken baseline nights revoke approval. Setup failures never
+count toward demotion. Network-wide replay remains independent.
+
+## Run locally
+
+Use Rust 1.89+ on Linux or macOS. Only protocol runs require Docker. Test code
+can execute arbitrary commands in the container, so use a disposable runner
+without credentials. The last command runs the public Aave suite.
 
 ```sh
 cargo install --locked --path .
-cargo test --locked          # Harness tests only
-tempo-integration validate   # Offline registry checks
-tempo-integration plan       # GitHub Actions matrix and gas list
-tempo-integration run protocols/aave/manifest.toml --check forge --bundle "$BUNDLE"
+tempo-integration validate
+tempo-integration plan --check forge --forks T14 T15
+tempo-integration run protocols/aave/manifest.toml --check forge --hardfork T15
 ```
 
-Use `--check script` for deployments. Run untrusted code on disposable runners
-without credentials. Only the temporary results directory is mounted.
+For scripts, install Cosign and set `BUNDLE` to a signed
+`ghcr.io/tempoxyz/tempo-integration@sha256:…` reference. The CLI verifies
+the signature before pulling the image.
+
+```sh
+tempo-integration run protocols/example/manifest.toml --check script --bundle "$BUNDLE"
+```
+
+The CLI exits with 10 for protocol failures. Successful snapshots write `gas.txt`.
+The [compatibility workflow](.github/workflows/compat.yml) compares gas when both runs pass.
 
 ## Private CI
 
-On a disposable GitHub-hosted Ubuntu runner, check out your manifest and
-pin the action to a reviewed commit. Supply one signed
-`ghcr.io/tempoxyz/tempo-integration@sha256:…` digest per matrix row.
+Check out your manifest on a disposable GitHub-hosted Ubuntu runner. Pin the
+[action](action.yml) to a reviewed commit. Use a separate job for each hardfork or bundle.
 
 ```yaml
-- uses: tempoxyz/integration-list@<reviewed-commit>
+- uses: tempoxyz/integration-list@<full-commit-sha>
   with:
-    manifest: protocols/my-protocol/manifest.toml
+    manifest: protocols/example/manifest.toml
     check: forge
-    bundle: ${{ matrix.bundle }}
+    hardfork: T15
 ```
 
-The action verifies the signature before running the protocol in Docker.
-For private source, point `checkout` (CLI `--checkout`) to a local repo at `rev`.
-`git archive` excludes Git credentials, untracked files and submodule contents.
-Vendor dependencies in that commit. Private results do not affect releases.
+For scripts, use `check: script` and replace `hardfork` with `bundle`.
+For private source, point `checkout` (CLI `--checkout`) at a local repository
+whose HEAD matches `rev`. Vendor dependencies in that commit. Git archives exclude
+untracked files and submodule contents. Private runs never affect releases.
 
 ## Maintainers
 
-- [Import the ruleset](.github/rulesets/registry.json) in Settings → Rules → Rulesets
-  to require up-to-date `validate` and fresh code owner approval. Review the initial
-  setup manually because GitHub reads `CODEOWNERS` from the base branch.
-- Verify initial owners and deployment records. Require approval before running
-  outside PRs. Reject changes to workflow permissions or runner pools before execution.
-- Use GitHub-hosted runners without secrets, OIDC or repository permissions.
-  Release decisions use pinned manifests and GitHub job conclusions. Never trust
-  protocol logs or artifacts.
+- Verify owners and deployment records. Review workflow changes before approving
+  external runs. Use disposable runners without secrets or OIDC permissions.
+  Never base release decisions on protocol logs or artifacts.
+- To enforce fresh code owner approval and up-to-date validation, import the
+  [branch ruleset](.github/rulesets/registry.json) in GitHub repository settings.
+- Run `cargo test --locked` for harness changes. Dispatch checks with the current
+  `main` SHA as `registry`. Supply signed bundle digests as `baseline` and
+  `candidate` for `script` (default) or distinct hardfork names for `forge`.
+- For a Forge upgrade, run `docker buildx imagetools inspect ghcr.io/foundry-rs/foundry:<tag>`.
+  Verify `tempo-evm` in the release's `Cargo.lock`. Update the index digest and
+  supported forks in [harness/forge.toml](harness/forge.toml), then rebuild and test both forks.

@@ -27,7 +27,7 @@ jobs:
               jq --argjson author "$AUTHOR_ID" 'all(.[][]; .id != $author)')
             echo "TEMPO_MEMBER=$member" >> "$GITHUB_ENV"
           fi
-      - name: Validate the proposed tree using base policy
+      - name: Validate the registry and test the harness
         env:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -39,13 +39,11 @@ jobs:
           git checkout -q --detach "$BASE"
           git fetch --depth 1 origin "$GITHUB_SHA"
           git worktree add --detach proposed FETCH_HEAD
-          # Bootstrap runs the proposed CLI, so require a Tempo member and a same-repo branch.
-          if [[ ! -f Cargo.toml ]]; then
-            test "$TEMPO_MEMBER" = true
-            test "$HEAD_REPO" = "$GITHUB_REPOSITORY"
+          if [[ $TEMPO_MEMBER == true && $HEAD_REPO == "$GITHUB_REPOSITORY" ]]; then
+            if [[ -f Cargo.toml ]]; then cargo run --locked -- validate proposed; fi
             cd proposed
             cargo run --locked -- validate
-          elif [[ "$TEMPO_MEMBER" == true ]]; then
+          elif [[ $TEMPO_MEMBER == true ]]; then
             cargo run --locked -- validate proposed
           else
             git diff --no-renames --name-only -z HEAD "$GITHUB_SHA" |

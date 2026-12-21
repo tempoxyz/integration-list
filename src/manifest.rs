@@ -75,10 +75,14 @@ impl Manifest {
             entry.addresses.as_ref().is_none_or(|nets| !nets.is_empty()),
             "empty networks"
         );
-        if !entry.has_checks() {
-            ensure!(entry.addresses.is_some(), "no addresses or checks");
-            ensure!(entry.tier == Tier::Advisory, "blocking requires checks");
-        }
+        ensure!(
+            entry.addresses.is_some() || entry.has_checks(),
+            "no addresses or checks"
+        );
+        ensure!(
+            entry.tier != Tier::Blocking || entry.has_release_checks(),
+            "blocking requires script or shadow"
+        );
         let networks = entry.addresses.take().unwrap_or_default();
         match &entry.shadow {
             None => {}
@@ -89,7 +93,7 @@ impl Manifest {
                 let labels = match chain {
                     Some(chain) => networks.get(chain),
                     None if networks.len() == 1 => networks.values().next(),
-                    None => None,
+                    None => networks.get(&Chain::default()),
                 }
                 .ok_or_eyre("select a registered shadow chain")?;
                 ensure!(labels.len() <= MAX_SHADOW_CONTRACTS, "invalid contracts");
@@ -140,8 +144,11 @@ impl Manifest {
 
     /// Whether this protocol counts toward the limit on entries with checks.
     pub fn has_checks(&self) -> bool {
-        self.forge.is_some()
-            || self.script.is_some()
+        self.forge.is_some() || self.has_release_checks()
+    }
+
+    fn has_release_checks(&self) -> bool {
+        self.script.is_some()
             || matches!(
                 self.shadow,
                 Some(Shadow::Explicit { .. } | Shadow::Registered { enabled: true, .. })
@@ -161,9 +168,10 @@ pub(crate) enum Tier {
 }
 
 /// Network shared by explorer labels and shadow replay.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Chain {
+    #[default]
     Mainnet,
     Moderato,
 }
@@ -176,12 +184,13 @@ enum Shadow {
         chain: Option<Chain>,
     },
     Explicit {
+        #[serde(default)]
         chain: Chain,
         contracts: Vec<String>,
     },
 }
 
-/// Run Foundry tests against both signed bundles.
+/// Run advisory tests with the pinned Forge release.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Forge {
@@ -191,7 +200,7 @@ pub(crate) struct Forge {
     pub rev: String,
     /// Foundry profile, defaulting to `default`.
     pub profile: Option<String>,
-    /// Capture a gas snapshot after tests pass.
+    /// Run the suite with gas snapshots.
     #[serde(default)]
     pub gas: bool,
 }
