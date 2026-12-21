@@ -154,6 +154,24 @@ Source [harness/regressions.sh](harness/regressions.sh) to load pinned deploymen
 bytecode, run a script in the pinned [Forge container](tests/aave/hub.sh), or
 start a [fresh Tempo node](tests/aave/t17.sh) for a specific fork.
 
+### Replay Ethereum user flows
+
+Tempo may have little traffic for your protocol. Use a successful Ethereum mainnet
+transaction as the template for a synthetic flow on Tempo forks. Nothing is broadcast.
+These scripts also need [Foundry](https://getfoundry.sh)'s `cast`.
+
+1. `mainnet_args <tx> <to> <signature>` checks the source call succeeded and prints its arguments.
+2. Map it to your Tempo deployment: contract addresses, tokens and decimals, and a real
+   account that holds the token, passes its transfer policy and has no conflicting state.
+   Add setup calls for missing prerequisites, such as approvals or halted markets.
+3. `replay_flow <block> <jq condition> <calls…>` takes calls built by `synthetic_call <from> <to> <signature> <args…>`.
+
+`replay_flow` runs the flow on mainnet at the pinned block and requires every call to
+succeed and the condition to hold. Choose a condition that proves the state changed.
+It then seeds local nodes with every account and slot the flow reads. Each fork must
+reproduce the mainnet outcomes, and the fork active on mainnet must also reproduce its
+gas. Set `FORKS` to choose the other forks. [Aave's supply](tests/aave-synthetic/supply.sh) is the reference case.
+
 ## Private CI
 
 Check out your manifest on a disposable GitHub-hosted Ubuntu runner. Pin the

@@ -45,7 +45,5 @@ to Ethereum's Main Spoke and replays it as an OUSD approve and supply by an exis
 OUSD holder on Tempo's Main Spoke at block 54,978,770. The Tempo spoke is still
 halted there, so the flow first unhalts OUSD from the HubConfigurator role.
 
-`eth_simulateV1` on mainnet is the oracle and must mint shares for exactly the
-supplied amount. A prestate trace of the flow seeds T14, T16 and T17 dev nodes
-built from the pinned binaries. Each must match the mainnet outcome and local T14 must match
-mainnet gas exactly. Nothing is broadcast.
+It uses the [synthetic flow helpers](../../README.md#replay-ethereum-user-flows). The user
+must end with exactly the supplied amount.
