@@ -70,3 +70,72 @@ with_node() (
   printf '%s %s: ' "$fork" "${*:-default}"
   (ETH_RPC_URL="$url" "$check")
 )
+
+# Print the arguments of a successful Ethereum mainnet call to $2 with signature $3, one per line.
+mainnet_args() {
+  local eth=${ETH_MAINNET_RPC:-https://ethereum-rpc.publicnode.com} tx receipt
+  tx=$(rpc "$eth" eth_getTransactionByHash "[\"$1\"]" | jq -ec .result) || exit 126
+  receipt=$(rpc "$eth" eth_getTransactionReceipt "[\"$1\"]" | jq -ec .result) || exit 126
+  jq -e --arg to "$2" --arg selector "$(cast sig "$3")" --argjson receipt "$receipt" \
+    '.to == ($to | ascii_downcase) and .input[:10] == $selector and $receipt.status == "0x1"' <<<"$tx" >/dev/null ||
+    { echo "Unexpected source transaction $1" >&2; return 1; }
+  printf 'Ethereum %s: %d gas\n' "$1" "$(jq -r .gasUsed <<<"$receipt")" >&2
+  cast calldata-decode --json "$3" "$(jq -r .input <<<"$tx")" | jq -er '(.data? // .)[]'
+}
+
+# Encode one call of a synthetic flow: from, to, signature, arguments.
+synthetic_call() {
+  jq -nc --arg from "$1" --arg to "$2" --arg input "$(cast calldata "${@:3}")" '{$from,$to,$input}'
+}
+
+# Replay synthetic_call outputs on Tempo mainnet at block $1, then on local nodes seeded with the
+# state the flow reads. $2 is a jq condition on the mainnet outcomes. Every call must succeed and
+# every fork must reproduce the mainnet outcomes. The fork active on mainnet must also reproduce
+# its gas, otherwise state is missing. FORKS lists the other forks, T16 and T17 by default.
+replay_flow() (
+  tempo=https://rpc.tempo.xyz
+  block=$(printf '0x%x' "$1")
+  condition=$2
+  calls=$(printf '%s\n' "${@:3}" | jq -sc .)
+  time=$(printf '0x%x' $(($(date +%s) + 3600)))
+  state=$(mktemp)
+  trap 'rm -f "$state"' EXIT
+  echo {} >"$state"
+
+  # Overrides carry contract code, so the request goes through stdin.
+  simulate() {
+    jq -c --arg time "$time" --arg block "$2" --argjson calls "$calls" \
+      '{jsonrpc: "2.0", id: 1, method: "eth_simulateV1", params: [{blockStateCalls: [{blockOverrides: {$time}, stateOverrides: ., $calls}]}, $block]}' "$state" |
+      curl -fsS --max-time 30 "$1" -H 'Content-Type: application/json' --data-binary @- |
+      jq -ec --argjson n "$(jq length <<<"$calls")" '.result[0].calls | select(length == $n)'
+  }
+  outcomes() { jq -c 'map({status, returnData, logs: [.logs[] | {address, topics, data}]})' <<<"$1"; }
+  gas() { printf '%d gas\n' $(jq -r '.[].gasUsed' <<<"$1") | paste -sd, - | sed 's/,/, /g'; }
+
+  reference=$(simulate $tempo "$block") || exit 126
+  expected=$(outcomes "$reference")
+  jq -e "all(.[]; .status == \"0x1\") and ($condition)" <<<"$expected" >/dev/null ||
+    { echo "Unexpected mainnet outcome: $expected" >&2; exit 1; }
+  active=$(rpc $tempo tempo_forkSchedule '[]' | jq -er .result.active) || exit 126
+  printf 'mainnet %s: ' "$active"
+  gas "$reference"
+
+  # Accounts and slots the flow reads at the pinned block. The earliest read wins.
+  rpc $tempo debug_traceCallMany "[[{\"transactions\":$calls,\"blockOverride\":{\"time\":\"$time\"}}],{\"blockNumber\":\"$block\"},{\"tracer\":\"prestateTracer\"}]" |
+    jq -ec 'def hex: [recurse(if . >= 16 then ./16 | floor else empty end) | . % 16] | reverse
+        | map("0123456789abcdef"[.:.+1]) | "0x" + join("");
+      reduce .result[0][] as $tx ({}; reduce ($tx | to_entries[]) as {key: $a, value: $v} (.;
+        .[$a] |= if . then .stateDiff = ($v.storage // {}) + .stateDiff
+          else {balance: $v.balance, nonce: ($v.nonce // 0 | hex), code: ($v.code // "0x"), stateDiff: ($v.storage // {})} end))' >"$state" ||
+    exit 126
+
+  replay() {
+    local result
+    result=$(simulate "$ETH_RPC_URL" latest)
+    [[ $(outcomes "$result") == "$expected" ]] || { echo 'Outcome differs from mainnet' >&2; return 1; }
+    [[ $fork != "$active" || $(gas "$result") == "$(gas "$reference")" ]] ||
+      { echo "$active gas differs from mainnet" >&2; return 1; }
+    gas "$result"
+  }
+  for fork in "$active" ${FORKS:-T16 T17}; do with_node "$fork" replay; done
+)
