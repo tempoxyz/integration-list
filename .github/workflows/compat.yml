@@ -1,0 +1,94 @@
+name: Compatibility
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Signed baseline image by digest
+        type: string
+        required: true
+      candidate:
+        description: Signed candidate image by digest
+        type: string
+        required: true
+      registry:
+        description: Expected registry commit
+        type: string
+        required: true
+permissions: {}
+concurrency:
+  group: compat-${{ inputs.candidate }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      lanes: ${{ steps.registry.outputs.lanes }}
+      gas: ${{ steps.registry.outputs.gas }}
+    steps:
+      - name: Fetch pinned public registry
+        env:
+          SHA: ${{ inputs.registry }}
+        run: |
+          test "$SHA" = "$GITHUB_SHA"
+          git init -q
+          git fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$SHA"
+          git checkout -q --detach "$SHA"
+      - id: registry
+        run: cargo run --locked -- plan >> "$GITHUB_OUTPUT"
+  lane:
+    needs: plan
+    if: needs.plan.outputs.lanes != '[]'
+    name: ${{ matrix.check }} (${{ matrix.protocol }}, ${{ matrix.lane }})
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.lanes) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Fetch pinned public harness
+        run: |
+          git init -q
+          git fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q --detach "$GITHUB_SHA"
+      - name: Run protocol
+        uses: ./
+        with:
+          manifest: protocols/${{ matrix.protocol }}/manifest.toml
+          check: ${{ matrix.check }}
+          bundle: ${{ matrix.lane == 'baseline' && inputs.baseline || inputs.candidate }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: matrix.check == 'forge' && contains(fromJSON(needs.plan.outputs.gas), matrix.protocol)
+        with:
+          name: gas-${{ matrix.protocol }}-${{ matrix.lane }}
+          path: gas.txt
+          if-no-files-found: error
+          retention-days: 14
+  gas:
+    needs: [plan, lane]
+    if: "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.gas != '[]'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        protocol: ${{ fromJSON(needs.plan.outputs.gas) }}
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: gas-${{ matrix.protocol }}-*
+      - name: Report gas changes
+        env:
+          PROTOCOL: ${{ matrix.protocol }}
+        run: |
+          diff -u "gas-$PROTOCOL-baseline/gas.txt" "gas-$PROTOCOL-candidate/gas.txt" > gas.diff || test $? = 1
+          echo "### $PROTOCOL gas changes" >> "$GITHUB_STEP_SUMMARY"
+          if test -s gas.diff; then
+            head -c 100000 gas.diff | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No changes" >> "$GITHUB_STEP_SUMMARY"
+          fi

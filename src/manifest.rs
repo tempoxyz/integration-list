@@ -1,0 +1,232 @@
+use eyre::{OptionExt, Result, ensure};
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs,
+    path::Path,
+};
+
+const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
+const MAX_OWNERS: usize = 8;
+const MAX_SHADOW_CONTRACTS: usize = 64;
+
+/// Require a full match, including for fields passed to external commands.
+macro_rules! ensure_matches {
+    ($value:expr, $pattern:literal, $field:literal $(,)?) => {{
+        static PATTERN: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+            regex_lite::Regex::new(concat!("^", $pattern, "$")).expect("valid field pattern")
+        });
+        eyre::ensure!(PATTERN.is_match($value), concat!("invalid ", $field));
+    }};
+}
+pub(crate) use ensure_matches;
+
+/// A single protocol's explorer registration and opt-in checks.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Manifest {
+    /// Protocol slug matching the containing directory.
+    pub name: String,
+    /// Only Tempo can promote a protocol to blocking.
+    #[serde(default)]
+    pub tier: Tier,
+    /// Individual GitHub logins can update this protocol. Teams receive alerts only.
+    owners: Vec<String>,
+    /// Opt in to the protocol's preconfigured Slack route.
+    contact: Option<String>,
+    /// Explorer labels by network, independent of replay.
+    addresses: Option<BTreeMap<Chain, BTreeMap<String, String>>>,
+    /// Replay registered addresses or an explicit contract list on one chain.
+    shadow: Option<Shadow>,
+    /// Optional public Foundry check.
+    pub forge: Option<Forge>,
+    /// Optional command to run inside the bundle.
+    pub script: Option<Script>,
+}
+
+impl Manifest {
+    /// Validate and reserve addresses per chain. Errors can leave partial claims.
+    pub fn read_and_claim(path: &Path, claims: &mut HashSet<(Chain, AddressKey)>) -> Result<Self> {
+        let metadata = path.symlink_metadata()?;
+        ensure!(
+            metadata.is_file() && metadata.len() <= MAX_MANIFEST_BYTES,
+            "invalid manifest file"
+        );
+        let mut entry: Self = toml::from_str(&fs::read_to_string(path)?)?;
+        let directory = path.parent().and_then(Path::file_name);
+        ensure!(
+            directory == Some(entry.name.as_ref()),
+            "name must match directory"
+        );
+        ensure_matches!(&entry.name, "[a-z][a-z0-9-]{0,38}", "name");
+        ensure!(entry.owners.len() <= MAX_OWNERS, "invalid owners");
+        for owner in &entry.owners {
+            ensure_matches!(owner, "@[a-zA-Z0-9-]{1,39}(/[a-zA-Z0-9_-]{1,64})?", "owner");
+        }
+        ensure!(
+            (entry.owners.is_empty() && entry.tier == Tier::Advisory)
+                || entry.codeowners().next().is_some(),
+            "owners must include an individual GitHub user"
+        );
+        if let Some(contact) = &entry.contact {
+            ensure_matches!(contact, "slack:#[a-z0-9_-]{1,80}", "contact");
+        }
+        ensure!(
+            entry.addresses.as_ref().is_none_or(|nets| !nets.is_empty()),
+            "empty networks"
+        );
+        if !entry.has_checks() {
+            ensure!(entry.addresses.is_some(), "no addresses or checks");
+            ensure!(entry.tier == Tier::Advisory, "blocking requires checks");
+        }
+        let networks = entry.addresses.take().unwrap_or_default();
+        match &entry.shadow {
+            None => {}
+            Some(Shadow::Registered { enabled, chain }) if !enabled => {
+                ensure!(chain.is_none(), "disabled shadow has a chain");
+            }
+            Some(Shadow::Registered { chain, .. }) => {
+                let labels = match chain {
+                    Some(chain) => networks.get(chain),
+                    None if networks.len() == 1 => networks.values().next(),
+                    None => None,
+                }
+                .ok_or_eyre("select a registered shadow chain")?;
+                ensure!(labels.len() <= MAX_SHADOW_CONTRACTS, "invalid contracts");
+            }
+            Some(Shadow::Explicit { chain, contracts }) => {
+                ensure!(
+                    (1..=MAX_SHADOW_CONTRACTS).contains(&contracts.len()),
+                    "invalid contracts for {chain:?}"
+                );
+                let mut seen = HashSet::with_capacity(contracts.len());
+                for address in contracts {
+                    ensure!(seen.insert(address_key(address)?), "duplicate address");
+                }
+            }
+        }
+        for (chain, labels) in networks {
+            ensure!(!labels.is_empty(), "empty address list");
+            for (address, label) in labels {
+                ensure!(
+                    claims.insert((chain, address_key(&address)?)),
+                    "duplicate address on {chain:?}: {address}"
+                );
+                ensure_matches!(&label, "[A-Za-z0-9][A-Za-z0-9 ._()&/+'-]{0,63}", "label");
+                ensure!(label.trim() == label, "invalid label");
+            }
+        }
+        if let Some(forge) = &entry.forge {
+            check_source(&forge.repo, &forge.rev)?;
+            if let Some(profile) = &forge.profile {
+                ensure_matches!(profile, "[A-Za-z0-9_-]{1,64}", "profile");
+            }
+        }
+        if let Some(script) = &entry.script {
+            check_source(&script.repo, &script.rev)?;
+            ensure_matches!(&script.command, "[ -~]{1,1024}", "command");
+            ensure!(!script.command.trim().is_empty(), "empty command");
+        }
+        Ok(entry)
+    }
+
+    /// Individual GitHub logins trusted to update this protocol.
+    pub fn codeowners(&self) -> impl Iterator<Item = &str> {
+        self.owners
+            .iter()
+            .map(String::as_str)
+            .filter(|owner| !owner.contains('/'))
+    }
+
+    /// Whether this protocol counts toward the limit on entries with checks.
+    pub fn has_checks(&self) -> bool {
+        self.forge.is_some()
+            || self.script.is_some()
+            || matches!(
+                self.shadow,
+                Some(Shadow::Explicit { .. } | Shadow::Registered { enabled: true, .. })
+            )
+    }
+}
+
+type AddressKey = [u8; 42];
+
+/// Release policy requested by the registry. Blocking also requires approval and qualification.
+#[derive(Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Tier {
+    #[default]
+    Advisory,
+    Blocking,
+}
+
+/// Network shared by explorer labels and shadow replay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Chain {
+    Mainnet,
+    Moderato,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Shadow {
+    Registered {
+        enabled: bool,
+        chain: Option<Chain>,
+    },
+    Explicit {
+        chain: Chain,
+        contracts: Vec<String>,
+    },
+}
+
+/// Run Foundry tests against both signed bundles.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Forge {
+    /// GitHub repository fetched unless a local checkout is supplied.
+    pub repo: String,
+    /// Full commit SHA shared with the optional private checkout.
+    pub rev: String,
+    /// Foundry profile, defaulting to `default`.
+    pub profile: Option<String>,
+    /// Capture a gas snapshot after tests pass.
+    #[serde(default)]
+    pub gas: bool,
+}
+
+/// Run a deployment command against a fresh local node in each lane.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Script {
+    /// GitHub repository fetched unless a local checkout is supplied.
+    pub repo: String,
+    /// Full commit SHA shared with the optional private checkout.
+    pub rev: String,
+    /// Shell command executed only inside the container.
+    pub command: String,
+}
+
+fn check_source(repo: &str, rev: &str) -> Result<()> {
+    ensure_matches!(
+        repo,
+        r"https://github\.com/[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}",
+        "repo",
+    );
+    ensure_matches!(rev, "[0-9a-f]{40}", "rev");
+    Ok(())
+}
+
+fn address_key(value: &str) -> Result<AddressKey> {
+    let mut key: AddressKey = value
+        .as_bytes()
+        .try_into()
+        .map_err(|_| eyre::eyre!("invalid address"))?;
+    ensure!(
+        key.starts_with(b"0x") && key[2..].iter().all(u8::is_ascii_hexdigit),
+        "invalid address"
+    );
+    key.make_ascii_lowercase();
+    Ok(key)
+}

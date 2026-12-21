@@ -1,0 +1,361 @@
+use std::{
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::Path,
+    process::{Command, Output},
+};
+use tempfile::{TempDir, tempdir};
+use test_case::test_case;
+
+const SOURCE: &str = r#"repo = "https://github.com/example/protocol"
+rev = "8123456789abcdef0123456789abcdef01234567"
+"#;
+const HEADER: &str = "name='example'\nowners=['@example']\n";
+const ADDRESS: &str = "0xABababababababababababababababababababab";
+const LABEL: &str = "[addresses.mainnet]\n'0xABababababababababababababababababababab'='Pool'\n";
+const BUNDLE: &str = "ghcr.io/tempoxyz/tempo-integration@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const MANIFEST_PATH: &str = "protocols/example/manifest.toml";
+
+fn forge() -> String {
+    format!("{HEADER}[forge]\n{SOURCE}profile = \"default\"\ngas = true\n")
+}
+
+fn cli(root: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_tempo-integration"));
+    cmd.current_dir(root);
+    cmd
+}
+
+fn write_protocol(dir: &TempDir, name: &str, text: &str) {
+    let path = dir.path().join("protocols").join(name);
+    fs::create_dir_all(&path).unwrap();
+    fs::write(path.join("manifest.toml"), text).unwrap();
+}
+
+fn fixture(text: &str) -> TempDir {
+    let dir = tempdir().unwrap();
+    write_protocol(&dir, "example", text);
+    dir
+}
+
+fn validate(dir: &TempDir) -> Output {
+    cli(dir.path()).arg("validate").output().unwrap()
+}
+
+fn plan(text: &str) -> String {
+    let dir = fixture(text);
+    success(cli(dir.path()).arg("plan").output().unwrap())
+}
+
+fn success(output: Output) -> String {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn failure(output: Output, expected: &str) {
+    assert_eq!(output.status.code(), Some(1));
+    let err = String::from_utf8(output.stderr).unwrap();
+    assert!(err.contains(expected), "expected {expected:?}, got {err:?}");
+}
+
+#[test]
+fn forge_matrix() {
+    assert_eq!(
+        plan(&forge()),
+        "lanes=[{\"check\":\"forge\",\"lane\":\"baseline\",\"protocol\":\"example\"},{\"check\":\"forge\",\"lane\":\"candidate\",\"protocol\":\"example\"}]\ngas=[\"example\"]\n"
+    );
+}
+
+#[test_case("")]
+#[test_case("[shadow]\nenabled=false")]
+#[test_case("[shadow]\nenabled=true")]
+#[test_case("[shadow]\nchain='moderato'\ncontracts=['0xabababababababababababababababababababab']")]
+fn no_forge_or_script_jobs(shadow: &str) {
+    assert_eq!(
+        plan(&format!("{HEADER}{LABEL}{shadow}")),
+        "lanes=[]\ngas=[]\n"
+    );
+}
+
+#[test_case("", "no addresses or checks")]
+#[test_case("tier='required'", "unknown variant")]
+#[test_case("contact='https://invalid'", "invalid contact")]
+#[test_case("unknown=true", "unknown field")]
+#[test_case("[addresses.devnet]\na='Pool'", "unknown variant")]
+#[test_case("[addresses]", "empty networks")]
+#[test_case("[addresses.mainnet]", "empty address list")]
+#[test_case("[addresses.mainnet]\n'0x1'='Pool'", "invalid address")]
+#[test_case("[shadow]\nenabled=true", "select a registered shadow chain")]
+#[test_case("[shadow]\nenabled='false'", "untagged enum")]
+#[test_case("[shadow]\nenabled=true\ncontracts=[]", "untagged enum")]
+#[test_case("[shadow]\nchain='mainnet'\ncontracts=['0x1']", "invalid address")]
+#[test_case("[shadow]\nchain='moderato'\ncontracts=[]", "invalid contracts")]
+#[test_case("[script]\ncommand='true'", "missing field")]
+fn rejects_invalid_fields(fields: &str, expected: &str) {
+    failure(validate(&fixture(&format!("{HEADER}{fields}"))), expected);
+}
+
+#[test_case(
+    "Pool'",
+    "Pool'\n[shadow]\nenabled=false\nchain='mainnet'",
+    "disabled shadow has a chain"
+)]
+#[test_case("0xAB", "0xAG", "invalid address")]
+#[test_case("0xAB", "0XAB", "invalid address")]
+#[test_case("Pool", "", "invalid label")]
+#[test_case("Pool", "Pool\u{202e}", "invalid label")]
+#[test_case(
+    "Pool",
+    "12345678901234567890123456789012345678901234567890123456789012345",
+    "invalid label"
+)]
+#[test_case("@example", "@bad user", "invalid owner")]
+#[test_case(
+    "@example",
+    "@project/team",
+    "owners must include an individual GitHub user"
+)]
+#[test_case("name='example'", "name='other'", "name must match directory")]
+#[test_case(
+    "[addresses.mainnet]",
+    "tier='blocking'\n[addresses.mainnet]",
+    "blocking requires checks"
+)]
+fn rejects_invalid_registration(from: &str, to: &str, expected: &str) {
+    let text = format!("{HEADER}{LABEL}").replace(from, to);
+    failure(validate(&fixture(&text)), expected);
+}
+
+#[test_case("github.com", "github.com.evil", "invalid repo")]
+#[test_case("github.com", "github.com@evil.com", "invalid repo")]
+#[test_case("https:", "ssh:", "invalid repo")]
+#[test_case("rev = \"", "rev = \"a", "invalid rev")]
+#[test_case("rev = \"8", "rev = \"", "invalid rev")]
+#[test_case("default", "x;echo", "invalid profile")]
+#[test_case("gas = true", "gas = 'yes'", "invalid type")]
+#[test_case("gas = true", "extra = true", "unknown field")]
+#[test_case(
+    "owners=['@example']",
+    "owners=[]\ntier='blocking'",
+    "owners must include an individual GitHub user"
+)]
+fn rejects_invalid_forge(from: &str, to: &str, expected: &str) {
+    failure(validate(&fixture(&forge().replace(from, to))), expected);
+}
+
+#[test]
+fn shadow_adds_no_jobs_to_the_script_matrix() {
+    assert_eq!(
+        plan(&format!(
+            "{HEADER}[script]\n{SOURCE}command='forge script Deploy'\n{LABEL}[shadow]\nenabled=true"
+        )),
+        "lanes=[{\"check\":\"script\",\"lane\":\"baseline\",\"protocol\":\"example\"},{\"check\":\"script\",\"lane\":\"candidate\",\"protocol\":\"example\"}]\ngas=[]\n"
+    );
+}
+
+#[test]
+fn label_only_entries_do_not_count_toward_the_job_limit() {
+    let dir = fixture(&format!("{HEADER}{LABEL}"));
+    let forge = forge();
+    let add_check = |id| {
+        let name = format!("p{id}");
+        write_protocol(&dir, &name, &forge.replace("example", &name));
+    };
+    for id in 0..48 {
+        add_check(id);
+    }
+    assert_eq!(success(validate(&dir)), "Validated 49 protocols\n");
+    add_check(48);
+    failure(validate(&dir), "too many test entries");
+}
+
+#[test]
+fn claims_are_unique_per_chain_and_replay_needs_one_network() {
+    let dir = fixture(&format!("{HEADER}{LABEL}"));
+    let conflict = format!("{HEADER}{LABEL}")
+        .replace("example", "other")
+        .to_lowercase();
+    write_protocol(&dir, "other", &conflict);
+    failure(validate(&dir), "duplicate address on Mainnet");
+    write_protocol(&dir, "other", &conflict.replace("mainnet", "moderato"));
+    assert_eq!(success(validate(&dir)), "Validated 2 protocols\n");
+    let lower = ADDRESS.to_lowercase();
+    for registration in [
+        format!("{LABEL}'{lower}'='Duplicate'"),
+        format!("[shadow]\nchain='mainnet'\ncontracts=['{ADDRESS}','{lower}']"),
+    ] {
+        write_protocol(&dir, "example", &format!("{HEADER}{registration}"));
+        failure(validate(&dir), "duplicate address");
+    }
+    let both = format!(
+        "{HEADER}{LABEL}[addresses.moderato]\n'0x{:040x}'='Other'\n[shadow]\nenabled=true\n",
+        1
+    );
+    write_protocol(&dir, "example", &both);
+    failure(validate(&dir), "select a registered shadow chain");
+    write_protocol(&dir, "example", &format!("{both}chain='mainnet'"));
+    assert_eq!(success(validate(&dir)), "Validated 2 protocols\n");
+}
+
+#[test]
+fn replay_limit_applies_only_when_enabled() {
+    let labels: String = (0..65)
+        .map(|i| format!("'0x{i:040x}'='Pool {i}'\n"))
+        .collect();
+    let text = format!("{HEADER}[addresses.mainnet]\n{labels}");
+    let dir = fixture(&text);
+    assert_eq!(success(validate(&dir)), "Validated 1 protocols\n");
+    write_protocol(&dir, "example", &format!("{text}[shadow]\nenabled=true"));
+    failure(validate(&dir), "invalid contracts");
+}
+
+#[test]
+fn rejects_oversized_and_symlinked_manifests() {
+    let dir = fixture(&" ".repeat(16 * 1024 + 1));
+    let file = dir.path().join(MANIFEST_PATH);
+    failure(validate(&dir), "invalid manifest file");
+    fs::remove_file(&file).unwrap();
+    symlink("/dev/null", &file).unwrap();
+    failure(validate(&dir), "invalid manifest file");
+}
+
+#[test]
+fn review_uses_merged_project_owners_and_tier() {
+    let text = format!("{HEADER}{LABEL}");
+    let dir = fixture(&text.replace("'@example'", "'@Alice', '@bob', '@example/team'"));
+    let proposed = fixture(&text.replace("@example", "@mallory"));
+    let propose = |manifest: &str| write_protocol(&proposed, "example", manifest);
+    let review = |author: &str, paths: &str| {
+        let diff = dir.path().join("changes");
+        fs::write(&diff, paths).unwrap();
+        cli(dir.path())
+            .arg("review")
+            .arg(proposed.path())
+            .args(["--author", author])
+            .stdin(fs::File::open(diff).unwrap())
+            .output()
+            .unwrap()
+    };
+    let denied = |author| {
+        failure(
+            review(author, MANIFEST_PATH),
+            "author does not own this entry",
+        )
+    };
+    write_protocol(
+        &proposed,
+        "new",
+        &text
+            .replace("example", "new")
+            .replace("mainnet", "moderato"),
+    );
+    assert_eq!(success(review("@new", "protocols/new/manifest.toml")), "");
+    assert_eq!(success(review("@alice", MANIFEST_PATH)), "");
+    assert_eq!(success(review("@bob", "protocols/example/README.md")), "");
+    for author in ["@mallory", "@example/team", "@example"] {
+        denied(author);
+    }
+    for paths in [
+        ".github/CODEOWNERS".to_owned(),
+        format!("{MANIFEST_PATH}\0src/main.rs\0"),
+        format!("{MANIFEST_PATH}\0protocols/other/README.md"),
+    ] {
+        failure(
+            review("@alice", &paths),
+            "outside PRs may update only one protocol",
+        );
+    }
+    propose(&format!(
+        "{HEADER}tier='blocking'\n{LABEL}[shadow]\nenabled=true"
+    ));
+    failure(review("@alice", MANIFEST_PATH), "Tempo owns tier");
+    let pilot = forge().replace("'@example'", "");
+    propose(&pilot);
+    failure(
+        review("@alice", MANIFEST_PATH),
+        "only Tempo can leave a project without owners",
+    );
+    write_protocol(&dir, "example", &pilot);
+    let claimed = text.replace("@example", "@mallory");
+    propose(&claimed);
+    denied("@mallory");
+    write_protocol(&dir, "example", &claimed);
+    propose(&forge().replace("@example", "@mallory"));
+    assert_eq!(success(review("@mallory", MANIFEST_PATH)), "");
+    denied("@bob");
+}
+
+fn executable(root: &Path, name: &str, body: &str) {
+    let file = root.join(name);
+    fs::write(&file, format!("#!/bin/sh\nset -eu\n{body}")).unwrap();
+    fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn lane_verifies_before_pull_and_isolates_outputs() {
+    let dir = fixture(&forge());
+    let root = dir.path();
+    let run = |bundle: &str| {
+        let mut cmd = cli(root);
+        cmd.env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .env("EXPECTED_BUNDLE", BUNDLE)
+            .args(["run", MANIFEST_PATH, "--check", "forge", "--bundle", bundle]);
+        cmd
+    };
+    executable(root, "cosign", "echo \"$@\" > verification; exit 1");
+    executable(
+        root,
+        "docker",
+        r#"echo "$1" >> calls
+case "$1" in
+  inspect) echo T15 ;;
+  run)
+    test "$3" = --cap-drop=ALL
+    test "$4" = --security-opt=no-new-privileges
+    test "$7" = -v
+    test "$9" = "$EXPECTED_BUNDLE"
+    test "${14}" = forge && test "${15}" = T15
+    test "${19}" = true
+    echo '##[error]legacy'
+    echo '::error::protocol'
+    printf '\r::notice::test\n' >&2
+    if test -n "${SYMLINK_SNAPSHOT:-}"; then ln -s /etc/passwd "${8%:/results}/snapshot"; else echo gas > "${8%:/results}/snapshot"; fi ;;
+esac"#,
+    );
+    failure(
+        run("ghcr.io/tempoxyz/tempo-integration:latest")
+            .output()
+            .unwrap(),
+        "invalid bundle",
+    );
+    assert!(!root.join("verification").exists());
+    failure(
+        run(BUNDLE).output().unwrap(),
+        "bundle signature verification failed",
+    );
+    let args = fs::read_to_string(root.join("verification")).unwrap();
+    assert!(args.contains("--certificate-identity https://github.com/tempoxyz/tempo/.github/workflows/integration-bundle.yml@refs/heads/main"));
+    assert!(args.contains("--certificate-oidc-issuer https://token.actions.githubusercontent.com"));
+    assert!(!root.join("calls").exists());
+    executable(root, "cosign", "exit 0");
+    executable(root, "git", "echo wrong-revision");
+    failure(
+        run(BUNDLE).args(["--checkout", "."]).output().unwrap(),
+        "private checkout does not match pin",
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("calls")).unwrap(),
+        "pull\ninspect\n"
+    );
+    failure(
+        run(BUNDLE).env("SYMLINK_SNAPSHOT", "1").output().unwrap(),
+        "invalid gas snapshot",
+    );
+    let logs = success(run(BUNDLE).output().unwrap());
+    assert!(logs.ends_with("| # #[error]legacy\n| ::error::protocol\n| ::notice::test\n"));
+    assert_eq!(fs::read_to_string(root.join("gas.txt")).unwrap(), "gas\n");
+}
