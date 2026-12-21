@@ -1,4 +1,4 @@
-name: Tempo ecosystem lane
+name: Tempo integration lane
 description: Run a protocol check against a signed Tempo bundle on a disposable Linux runner
 inputs:
   manifest:
@@ -12,7 +12,7 @@ inputs:
     default: ""
     required: false
   bundle:
-    description: Public Tempo ecosystem OCI image pinned by digest
+    description: Public Tempo integration OCI image pinned by digest
     required: true
 runs:
   using: composite

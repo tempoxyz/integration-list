@@ -55,7 +55,7 @@ for three consecutive nights drops a blocking protocol back to advisory.
 
 On a disposable GitHub-hosted Ubuntu runner, check out your own manifest and
 call the composite action once per bundle. Pin the action to the reviewed
-registry commit. Supply the published `ghcr.io/tempoxyz/tempo-ecosystem@sha256:…`
+registry commit. Supply the published `ghcr.io/tempoxyz/tempo-integration@sha256:…`
 reference in each matrix row. Do not pass credentials to the lane.
 
 ```yaml

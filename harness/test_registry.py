@@ -8,6 +8,8 @@ from run import run
 
 PILOT = Path("protocols/aave/manifest.toml")
 MANIFEST = PILOT.read_text()
+IMAGE = "ghcr.io/tempoxyz/tempo-integration"
+BUNDLE = IMAGE + "@sha256:" + "0" * 64
 
 
 class RegistryTest(unittest.TestCase):
@@ -65,20 +67,23 @@ class RegistryTest(unittest.TestCase):
     @patch("run.subprocess.run")
     def test_reject_mutable_bundle_before_any_execution(self, proc):
         with self.assertRaisesRegex(ValueError, "invalid bundle"):
-            run(PILOT, "forge", "ghcr.io/tempoxyz/tempo-ecosystem:latest")
+            run(PILOT, "forge", IMAGE + ":latest")
         proc.assert_not_called()
 
     @patch("run.subprocess.run", side_effect=RuntimeError("signature rejected"))
     def test_signature_required_before_pull(self, proc):
         with self.assertRaisesRegex(RuntimeError, "signature rejected"):
-            run(PILOT, "forge", "ghcr.io/tempoxyz/tempo-ecosystem@sha256:" + "0" * 64)
+            run(PILOT, "forge", BUNDLE)
         self.assertEqual(proc.call_count, 1)
-        self.assertEqual(proc.call_args.args[0][:2], ["cosign", "verify"])
+        command = proc.call_args.args[0]
+        self.assertEqual(command[:2], ["cosign", "verify"])
+        self.assertEqual(command[command.index("--certificate-identity") + 1],
+                         "https://github.com/tempoxyz/tempo/.github/workflows/integration-bundle.yml@refs/heads/main")
 
     @patch("run.subprocess.check_output", side_effect=["T15", "a" * 40])
     @patch("run.subprocess.run")
     def test_private_checkout_requires_pinned_head(self, proc, output):
         with self.assertRaisesRegex(ValueError, "private checkout does not match pin"):
-            run(PILOT, "forge", "ghcr.io/tempoxyz/tempo-ecosystem@sha256:" + "0" * 64, ".")
+            run(PILOT, "forge", BUNDLE, ".")
         self.assertEqual(proc.call_count, 2)
         self.assertEqual(output.call_args.args[0][-2:], ["rev-parse", "HEAD"])

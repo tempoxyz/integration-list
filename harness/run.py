@@ -13,10 +13,10 @@ def run(manifest, check, bundle, checkout=""):
     entry = parse(manifest.read_bytes(), manifest.parent.name)
     require(check in ("forge", "script"), "invalid lane")
     spec = entry[check]
-    string(bundle, r"ghcr\.io/tempoxyz/tempo-ecosystem@sha256:[0-9a-f]{64}", "bundle")
+    string(bundle, r"ghcr\.io/tempoxyz/tempo-integration@sha256:[0-9a-f]{64}", "bundle")
     subprocess.run([
         "cosign", "verify", "--certificate-identity",
-        "https://github.com/tempoxyz/tempo/.github/workflows/ecosystem-bundle.yml@refs/heads/main",
+        "https://github.com/tempoxyz/tempo/.github/workflows/integration-bundle.yml@refs/heads/main",
         "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com", bundle,
     ], check=True, timeout=120)
     subprocess.run(["docker", "pull", bundle], check=True, timeout=300)
