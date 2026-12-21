@@ -15,6 +15,7 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
+          set -euo pipefail
           git init -q
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           git fetch --depth 1 origin "$BASE"
@@ -22,10 +23,12 @@ jobs:
           git fetch --depth 1 origin "$GITHUB_SHA"
           git worktree add --detach proposed FETCH_HEAD
           # Only a same-repository PR may install the first registry policy.
-          if [[ ! -f harness/registry.py ]]; then
+          if [[ ! -f Cargo.toml ]]; then
             test "$HEAD_REPO" = "$GITHUB_REPOSITORY"
             cd proposed
-            unset PR_AUTHOR
+            cargo run --locked -- validate
+          else
+            git diff --no-renames --name-only -z HEAD "$GITHUB_SHA" |
+              cargo run --locked -- review proposed --author "@$PR_AUTHOR"
           fi
-          python3 harness/registry.py
-          python3 -m unittest discover -s harness
+          cargo test --locked

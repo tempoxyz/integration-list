@@ -23,8 +23,7 @@ the claim. Once merged, the explorer picks up the labels on its next refresh.
 A label doesn't verify token status or contract source.
 
 That's all you need for labels. No repository pin, tier, tests or replay is
-required. You can validate locally with `python3 harness/registry.py` using
-Python 3.11 or newer. A maintainer registers individual contributors in
+required. A maintainer registers individual contributors in
 `CODEOWNERS` before their next update.
 
 ## Opt into compatibility checks
@@ -71,6 +70,29 @@ for releases, regardless of which protocols have registered.
 Contact the Tempo team to review any questionable finding. A broken baseline
 for three consecutive nights drops a blocking protocol back to advisory.
 
+## Local CLI
+
+From the repository root on Linux or macOS with Rust 1.89 or newer, run
+
+```sh
+cargo install --locked --path .
+tempo-integration validate
+tempo-integration plan
+```
+
+`validate` checks the registry offline. `plan` prints the GitHub Actions matrix
+and gas list. For a single check, install Docker and Cosign and set `BUNDLE` to
+a signed image digest from the Tempo integration build.
+
+```sh
+tempo-integration run protocols/aave/manifest.toml --check forge --bundle "$BUNDLE"
+```
+
+Use `--check script` for deployment checks or `--checkout PATH` to export a local
+repository at its pinned revision. The CLI embeds the container startup script.
+Only the temporary results directory is mounted. Run third-party code on disposable
+runners. Run `cargo test --locked` to test the harness without executing protocols.
+
 ## Private CI
 
 On a disposable GitHub-hosted Ubuntu runner, check out your own manifest and
@@ -97,8 +119,8 @@ Vendor dependencies in that commit. Private results do not affect Tempo releases
 Require approval for every outside contributor before running CI. Install a
 branch ruleset requiring the validation check, fresh Tempo review on every
 push, CODEOWNER review, and no direct pushes. Restrict changes to `.github/`,
-`CODEOWNERS`, `action.yml` and `harness/` to Tempo maintainers. Reject any PR
-changing workflow permissions or runner pools before approving its execution.
+`CODEOWNERS`, `action.yml`, `Cargo.*`, `src/`, `tests/` and `harness/` to Tempo maintainers.
+Reject any PR changing workflow permissions or runner pools before approving its execution.
 Keep all jobs on GitHub-hosted runners with no secrets, OIDC or repository
 permissions. The trusted workflow reads manifest data at one commit and GitHub
 job conclusions. Never use artifacts or log content to decide a release.

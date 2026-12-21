@@ -24,4 +24,10 @@ runs:
         CHECK: ${{ inputs.check }}
         SOURCE_CHECKOUT: ${{ inputs.checkout }}
         BUNDLE: ${{ inputs.bundle }}
-      run: python3 "$GITHUB_ACTION_PATH/harness/run.py" "$MANIFEST" "$CHECK" "$BUNDLE"
+      run: |
+        set -euo pipefail
+        # Resolve Cargo configuration from the pinned action, not the caller's checkout.
+        (cd "$GITHUB_ACTION_PATH" && cargo build --locked --target-dir target)
+        args=("$MANIFEST" --check "$CHECK" --bundle "$BUNDLE")
+        if [[ -n "$SOURCE_CHECKOUT" ]]; then args+=(--checkout "$SOURCE_CHECKOUT"); fi
+        "$GITHUB_ACTION_PATH/target/debug/tempo-integration" run "${args[@]}"

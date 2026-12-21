@@ -18,7 +18,7 @@ export FOUNDRY_PROFILE="$profile" FOUNDRY_HARDFORK="tempo:$fork"
 forge config --json | jq -e --arg fork "$FOUNDRY_HARDFORK" '.hardfork == $fork and .network == "tempo"'
 if [[ $check == forge ]]; then
   forge test
-  if [[ $gas == True ]]; then
+  if [[ $gas == true ]]; then
     forge snapshot --snap /results/snapshot
   fi
 else

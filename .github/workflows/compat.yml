@@ -36,7 +36,7 @@ jobs:
           git fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$SHA"
           git checkout -q --detach "$SHA"
       - id: registry
-        run: python3 harness/registry.py >> "$GITHUB_OUTPUT"
+        run: cargo run --locked -- plan >> "$GITHUB_OUTPUT"
   lane:
     needs: plan
     if: needs.plan.outputs.lanes != '[]'
