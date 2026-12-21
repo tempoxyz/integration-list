@@ -61,8 +61,9 @@ enabled = true
 For a subset or unlabeled contracts, replace `enabled` with
 `contracts = ["0x1111111111111111111111111111111111111111"]`. Explicit lists
 default to mainnet. Add `chain = "moderato"` to either form for testnet.
-Watch up to 64 addresses on one network. A finding applies to each watched
-address the affected transaction read or changed on the canonical chain.
+Watch up to 64 addresses on one network. State differences count at the changed
+address, including candidate-only writes. Transaction findings also apply to
+watched addresses the transaction read or changed on the canonical chain.
 
 ### Forge tests and gas snapshots
 
@@ -128,7 +129,8 @@ tempo-integration run protocols/aave/manifest.toml --check forge --hardfork T15
 
 For scripts, install Cosign and set `BUNDLE` to a signed
 `ghcr.io/tempoxyz/tempo-integration@sha256:…` reference. The CLI verifies
-the signature before pulling the image.
+the signature before pulling the image and checks the signed image labels.
+It requires a release bundle by default. Pass `--compat` for a PR bundle.
 
 ```sh
 tempo-integration run protocols/example/manifest.toml --check script --bundle "$BUNDLE"
@@ -165,6 +167,7 @@ untracked files and submodule contents. Private runs never affect releases.
 - Run `cargo test --locked` for harness changes. Dispatch checks with the current
   `main` SHA as `registry`. Supply signed bundle digests as `baseline` and
   `candidate` for `script` (default) or distinct hardfork names for `forge`.
+  Set `compat=true` only for a PR candidate. The baseline must be a release.
 - For a Forge upgrade, run `docker buildx imagetools inspect ghcr.io/foundry-rs/foundry:<tag>`.
   Verify `tempo-evm` in the release's `Cargo.lock`. Update the index digest and
   supported forks in [harness/forge.toml](harness/forge.toml), then rebuild and test both forks.
