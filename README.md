@@ -131,10 +131,9 @@ Require approval for every outside contributor before running CI. Require the
 `validate` check, fresh Tempo review on every push and no direct pushes.
 Verify a new project's initial owners and deployment records before merging.
 
-GitHub's `CODEOWNERS` routes reviews to listed maintainers. Replace the wildcard
-list with a visible all-member Tempo team once it has explicit write access.
-Enable required code owner review for that team. The registry checks the PR's
-author against GitHub org membership and the base manifest.
+[CODEOWNERS](.github/CODEOWNERS) routes reviews by path. Require code owner
+approval on the default branch. The registry checks PR authors separately
+against Tempo membership and the merged project manifest.
 
 Reject any PR changing workflow permissions or runner pools before approving its execution.
 Keep all jobs on GitHub-hosted runners with no secrets, OIDC or repository

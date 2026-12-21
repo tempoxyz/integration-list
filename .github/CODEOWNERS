@@ -1,0 +1,16 @@
+# Protocol registrations and other files
+* @0xrusowsky @0xKitsune @klkvr @mattsse @legion2002
+
+# Workspace, CI and build
+/.github/ @rkrasiuk @mattsse @shekhirin
+/Cargo.toml @0xKitsune @klkvr @mattsse
+/Cargo.lock @0xKitsune @klkvr @mattsse
+/action.yml @rkrasiuk @mattsse @shekhirin
+/harness/ @rkrasiuk @mattsse @shekhirin
+/README.md @klkvr @mattsse
+
+# CLI and integration tests
+/src/ @0xKitsune @klkvr @Zygimantass @SuperFluffy @rkrasiuk @shekhirin @jenpaff
+/tests/ @joshieDo @SuperFluffy @hamdiallam @pepyakin
+
+/.github/CODEOWNERS @rkrasiuk @mattsse @0xalpharush

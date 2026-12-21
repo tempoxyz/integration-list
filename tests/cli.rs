@@ -258,7 +258,7 @@ fn review_uses_merged_project_owners_and_tier() {
         );
     }
     for paths in [
-        "CODEOWNERS".to_owned(),
+        ".github/CODEOWNERS".to_owned(),
         format!("{MANIFEST_PATH}\0src/main.rs\0"),
         format!("{MANIFEST_PATH}\0protocols/other/README.md"),
     ] {
