@@ -15,14 +15,7 @@ use wait_timeout::ChildExt;
 const SIGNER: &str =
     "https://github.com/tempoxyz/tempo/.github/workflows/integration-bundle.yml@refs/heads/main";
 const LANE_SCRIPT: &str = include_str!("../harness/lane.sh");
-const VERIFY_TIMEOUT_SECS: u64 = 120;
-const PULL_TIMEOUT_SECS: u64 = 300;
-const ARCHIVE_TIMEOUT_SECS: u64 = 120;
-const LANE_TIMEOUT_SECS: u64 = 3600;
-const OUTPUT_TIMEOUT_SECS: u64 = 30;
-const MAX_OUTPUT_BYTES: u64 = 1024;
-const MAX_LOG_CHUNK_BYTES: u64 = 64 * 1024;
-const MAX_SNAPSHOT_BYTES: u64 = 8_000_000;
+const SETUP_TIMEOUT_SECS: u64 = 2 * 60;
 
 /// One protocol check against a digest-pinned bundle.
 #[derive(Args)]
@@ -53,14 +46,8 @@ impl Run {
             }
             Check::Script => {
                 let spec = entry.script.as_ref().ok_or_eyre("no script check")?;
-                (
-                    "script",
-                    &spec.repo,
-                    &spec.rev,
-                    "default",
-                    false,
-                    spec.command.as_str(),
-                )
+                let command = spec.command.as_str();
+                ("script", &spec.repo, &spec.rev, "default", false, command)
             }
         };
         let bundle = &self.bundle;
@@ -78,14 +65,11 @@ impl Run {
                 "https://token.actions.githubusercontent.com",
                 bundle,
             ]),
-            VERIFY_TIMEOUT_SECS,
+            SETUP_TIMEOUT_SECS,
         )
         .wrap_err("bundle signature verification failed")?;
-        run(
-            Command::new("docker").args(["pull", bundle]),
-            PULL_TIMEOUT_SECS,
-        )
-        .wrap_err("bundle pull failed")?;
+        run(Command::new("docker").args(["pull", bundle]), 5 * 60)
+            .wrap_err("bundle pull failed")?;
         let fork = run_capture(Command::new("docker").args([
             "inspect",
             "-f",
@@ -113,7 +97,7 @@ impl Run {
                     .args(["archive", "--format=tar", "-o"])
                     .arg(dir.join("source.tar"))
                     .arg(rev),
-                ARCHIVE_TIMEOUT_SECS,
+                SETUP_TIMEOUT_SECS,
             )
             .wrap_err("exporting private checkout")?;
         }
@@ -127,7 +111,7 @@ impl Run {
             let mut out = io::stdout().lock();
             loop {
                 line.clear();
-                let mut chunk = reader.by_ref().take(MAX_LOG_CHUNK_BYTES);
+                let mut chunk = reader.by_ref().take(64 * 1024);
                 if chunk.read_until(b'\n', &mut line)? == 0 {
                     return Ok(());
                 }
@@ -140,6 +124,7 @@ impl Run {
                 }
             }
         });
+        let gas_flag = if gas { "true" } else { "false" };
         let result = run(
             Command::new("docker")
                 .args([
@@ -153,18 +138,10 @@ impl Run {
                     &format!("{}:/results", dir.display()),
                 ])
                 .args([bundle, "bash", "-c", LANE_SCRIPT, "lane"])
-                .args([
-                    kind,
-                    &fork,
-                    repo,
-                    rev,
-                    profile,
-                    if gas { "true" } else { "false" },
-                    command,
-                ])
+                .args([kind, &fork, repo, rev, profile, gas_flag, command])
                 .stdout(writer.try_clone()?)
                 .stderr(writer),
-            LANE_TIMEOUT_SECS,
+            60 * 60,
         );
         printer
             .join()
@@ -176,7 +153,7 @@ impl Run {
                 .symlink_metadata()
                 .wrap_err("missing gas snapshot")?;
             ensure!(
-                metadata.is_file() && (1..=MAX_SNAPSHOT_BYTES).contains(&metadata.len()),
+                metadata.is_file() && (1..=8_000_000).contains(&metadata.len()),
                 "invalid gas snapshot"
             );
             fs::copy(snapshot, "gas.txt").wrap_err("saving gas snapshot")?;
@@ -206,9 +183,7 @@ fn run(cmd: &mut Command, seconds: u64) -> Result<()> {
 
 fn run_capture(cmd: &mut Command) -> Result<String> {
     let mut file = tempfile::tempfile()?;
-    run(cmd.stdout(file.try_clone()?), OUTPUT_TIMEOUT_SECS)?;
+    run(cmd.stdout(file.try_clone()?), 30)?;
     file.rewind()?;
-    Ok(io::read_to_string(file.take(MAX_OUTPUT_BYTES))?
-        .trim()
-        .to_owned())
+    Ok(io::read_to_string(file.take(1024))?.trim().to_owned())
 }

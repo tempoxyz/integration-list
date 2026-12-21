@@ -1,9 +1,8 @@
 use std::{
     fs,
-    io::Write,
     os::unix::fs::{PermissionsExt, symlink},
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Command, Output},
 };
 use tempfile::{TempDir, tempdir};
 use test_case::test_case;
@@ -229,22 +228,23 @@ fn review_uses_merged_project_owners_and_tier() {
     let text = format!("{HEADER}{LABEL}");
     let dir = fixture(&text.replace("'@example'", "'@Alice', '@bob', '@example/team'"));
     let proposed = fixture(&text.replace("@example", "@mallory"));
+    let propose = |manifest: &str| write_protocol(&proposed, "example", manifest);
     let review = |author: &str, paths: &str| {
-        let mut child = cli(dir.path())
+        let diff = dir.path().join("changes");
+        fs::write(&diff, paths).unwrap();
+        cli(dir.path())
             .arg("review")
             .arg(proposed.path())
             .args(["--author", author])
-            .stdin(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
+            .stdin(fs::File::open(diff).unwrap())
+            .output()
             .unwrap()
-            .write_all(paths.as_bytes())
-            .unwrap();
-        child.wait_with_output().unwrap()
+    };
+    let denied = |author| {
+        failure(
+            review(author, MANIFEST_PATH),
+            "author does not own this entry",
+        )
     };
     write_protocol(
         &proposed,
@@ -257,10 +257,7 @@ fn review_uses_merged_project_owners_and_tier() {
     assert_eq!(success(review("@alice", MANIFEST_PATH)), "");
     assert_eq!(success(review("@bob", "protocols/example/README.md")), "");
     for author in ["@mallory", "@example/team", "@example"] {
-        failure(
-            review(author, MANIFEST_PATH),
-            "author does not own this entry",
-        );
+        denied(author);
     }
     for paths in [
         ".github/CODEOWNERS".to_owned(),
@@ -272,35 +269,24 @@ fn review_uses_merged_project_owners_and_tier() {
             "outside PRs may update only one protocol",
         );
     }
-    write_protocol(
-        &proposed,
-        "example",
-        &format!("{HEADER}tier='blocking'\n{LABEL}[shadow]\nenabled=true"),
-    );
+    propose(&format!(
+        "{HEADER}tier='blocking'\n{LABEL}[shadow]\nenabled=true"
+    ));
     failure(review("@alice", MANIFEST_PATH), "Tempo owns tier");
     let pilot = forge().replace("'@example'", "");
-    write_protocol(&proposed, "example", &pilot);
+    propose(&pilot);
     failure(
         review("@alice", MANIFEST_PATH),
         "only Tempo can leave a project without owners",
     );
     write_protocol(&dir, "example", &pilot);
-    write_protocol(&proposed, "example", &text.replace("@example", "@mallory"));
-    failure(
-        review("@mallory", MANIFEST_PATH),
-        "author does not own this entry",
-    );
-    write_protocol(&dir, "example", &text.replace("@example", "@mallory"));
-    write_protocol(
-        &proposed,
-        "example",
-        &forge().replace("@example", "@mallory"),
-    );
+    let claimed = text.replace("@example", "@mallory");
+    propose(&claimed);
+    denied("@mallory");
+    write_protocol(&dir, "example", &claimed);
+    propose(&forge().replace("@example", "@mallory"));
     assert_eq!(success(review("@mallory", MANIFEST_PATH)), "");
-    failure(
-        review("@bob", MANIFEST_PATH),
-        "author does not own this entry",
-    );
+    denied("@bob");
 }
 
 fn executable(root: &Path, name: &str, body: &str) {

@@ -53,10 +53,9 @@ impl Manifest {
             "invalid manifest file"
         );
         let mut entry: Self = toml::from_str(&fs::read_to_string(path)?)?;
+        let directory = path.parent().and_then(Path::file_name);
         ensure!(
-            path.parent()
-                .and_then(Path::file_name)
-                .is_some_and(|name| name == entry.name.as_str()),
+            directory == Some(entry.name.as_ref()),
             "name must match directory"
         );
         ensure_matches!(&entry.name, "[a-z][a-z0-9-]{0,38}", "name");
@@ -83,16 +82,10 @@ impl Manifest {
         let networks = entry.addresses.take().unwrap_or_default();
         match &entry.shadow {
             None => {}
-            Some(Shadow::Registered {
-                enabled: false,
-                chain,
-            }) => {
+            Some(Shadow::Registered { enabled, chain }) if !enabled => {
                 ensure!(chain.is_none(), "disabled shadow has a chain");
             }
-            Some(Shadow::Registered {
-                enabled: true,
-                chain,
-            }) => {
+            Some(Shadow::Registered { chain, .. }) => {
                 let labels = match chain {
                     Some(chain) => networks.get(chain),
                     None if networks.len() == 1 => networks.values().next(),

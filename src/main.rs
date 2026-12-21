@@ -50,10 +50,8 @@ fn main() -> Result<()> {
             let changed = io::read_to_string(io::stdin())?;
             let base = registry(Path::new("."))?;
             let mut paths = changed.split_terminator('\0').peekable();
-            let name = paths
-                .peek()
-                .copied()
-                .ok_or_eyre("empty PR")?
+            let first = *paths.peek().ok_or_eyre("empty PR")?;
+            let name = first
                 .split('/')
                 .nth(1)
                 .ok_or_eyre("outside PRs may update only one protocol")?;
@@ -78,14 +76,12 @@ fn main() -> Result<()> {
                 proposed.codeowners().next().is_some(),
                 "only Tempo can leave a project without owners"
             );
-            if let Some(entry) = current {
-                ensure!(
-                    entry
-                        .codeowners()
-                        .any(|owner| owner.eq_ignore_ascii_case(&author)),
-                    "author does not own this entry"
-                );
-            }
+            ensure!(
+                current.is_none_or(|entry| entry
+                    .codeowners()
+                    .any(|owner| owner.eq_ignore_ascii_case(&author))),
+                "author does not own this entry"
+            );
         }
         Cli::Plan => {
             let mut entries = registry(Path::new("."))?;
