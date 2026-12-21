@@ -29,13 +29,15 @@ Labels require no repository pin, tier, tests or replay.
 ## Project owners
 
 List up to eight trusted GitHub handles in `owners`, including at least one
-individual. Once merged, those individuals can open PRs to update the project's
-`manifest.toml` and `README.md`, including contracts, tests and the owner list.
-A new owner gains access only after the change merges. `@org/team` entries
-receive alerts only.
+individual. Anyone can submit a new registration. For later changes, validation
+checks the PR author against the **merged** list. Individual owners can update
+their project's contracts, tests and owners in `manifest.toml` and edit its
+`README.md`. Team handles receive alerts only.
 
-Any `@tempoxyz` member can propose changes across the repository. Only Tempo
-can change tiers. Project ownership grants no repository write or merge access.
+Tempo members can submit changes anywhere and control tiers. The
+[registry ruleset](.github/rulesets/registry.json) requires approval from a
+[Tempo code owner](.github/CODEOWNERS) on every PR, including those from Tempo
+members. Project ownership grants no repository write, approval or merge rights.
 
 ## Opt into compatibility checks
 
@@ -127,14 +129,14 @@ Vendor dependencies in that commit. Private results do not affect Tempo releases
 
 ## Maintainers
 
-Require approval for every outside contributor before running CI. Require the
-`validate` check, fresh Tempo review on every push and no direct pushes.
+A repository admin must [import the registry ruleset](.github/rulesets/registry.json)
+in GitHub Settings → Rules → Rulesets. Committing the file alone has no effect.
+It requires `validate` against the latest default branch and fresh code owner
+approval after each change. GitHub reads `CODEOWNERS` from the base branch,
+so have a Tempo maintainer review the initial setup manually.
+
 Verify a new project's initial owners and deployment records before merging.
-
-[CODEOWNERS](.github/CODEOWNERS) routes reviews by path. Require code owner
-approval on the default branch. The registry checks PR authors separately
-against Tempo membership and the merged project manifest.
-
+Require approval for every outside contributor before running CI.
 Reject any PR changing workflow permissions or runner pools before approving its execution.
 Keep all jobs on GitHub-hosted runners with no secrets, OIDC or repository
 permissions. The trusted workflow reads manifest data at one commit and GitHub
