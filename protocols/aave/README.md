@@ -35,3 +35,17 @@ hit the default 50M RPC cap during estimation. T16 at defaults and T17 with a 10
 must reproduce the mainnet runtime bytecode.
 
 For a single dev node, run `ETH_RPC_URL=... tests/aave/t17.sh --check`.
+
+## Replay an Ethereum user supply
+
+Run `./regressions aave-synthetic`, or [`tests/aave-synthetic/supply.sh`](../../tests/aave-synthetic/supply.sh)
+directly to print gas. It decodes a
+[138.3 USDC supply](https://etherscan.io/tx/0x0263a9f41654589fa1b09b474c3404383b5ae694e7cebcbbc86c4259b53397df)
+to Ethereum's Main Spoke and replays it as an OUSD approve and supply by an existing
+OUSD holder on Tempo's Main Spoke at block 54,978,770. The Tempo spoke is still
+halted there, so the flow first unhalts OUSD from the HubConfigurator role.
+
+`eth_simulateV1` on mainnet is the oracle and must mint shares for exactly the
+supplied amount. A prestate trace of the flow seeds T14, T16 and T17 dev nodes
+built from the pinned binaries. Each must match the mainnet outcome and local T14 must match
+mainnet gas exactly. Nothing is broadcast.
