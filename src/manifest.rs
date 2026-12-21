@@ -125,6 +125,13 @@ impl Manifest {
             if let Some(profile) = &forge.profile {
                 ensure_matches!(profile, "[A-Za-z0-9_-]{1,64}", "profile");
             }
+            for library in &forge.libraries {
+                ensure_matches!(
+                    library,
+                    r"[a-zA-Z0-9_@./-]+\.sol:[a-zA-Z_$][a-zA-Z0-9_$]*:0x[0-9a-fA-F]{40}",
+                    "library",
+                );
+            }
         }
         if let Some(script) = &entry.script {
             check_source(&script.repo, &script.rev)?;
@@ -200,6 +207,9 @@ pub(crate) struct Forge {
     pub rev: String,
     /// Foundry profile, defaulting to `default`.
     pub profile: Option<String>,
+    /// Pre-linked Solidity libraries as path:contract:address.
+    #[serde(default)]
+    pub libraries: Vec<String>,
     /// Run the suite with gas snapshots.
     #[serde(default)]
     pub gas: bool,

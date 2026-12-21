@@ -137,6 +137,12 @@ fn rejects_invalid_registration(from: &str, to: &str, expected: &str) {
 #[test_case("rev = \"", "rev = \"a", "invalid rev")]
 #[test_case("rev = \"8", "rev = \"", "invalid rev")]
 #[test_case("default", "x;echo", "invalid profile")]
+#[test_case(
+    "gas = true",
+    "libraries = ['src/Lib.sol:Lib:0x1234']",
+    "invalid library"
+)]
+#[test_case("gas = true", "libraries = ['--ffi']", "invalid library")]
 #[test_case("gas = true", "gas = 'yes'", "invalid type")]
 #[test_case("gas = true", "extra = true", "unknown field")]
 #[test_case(
@@ -379,12 +385,20 @@ exit 127"#,
 
 #[test]
 fn lane_verifies_before_pull_and_isolates_outputs() {
-    let dir = fixture(&format!("{}[script]\n{SOURCE}command='true'\n", forge()));
+    let libraries = [
+        format!("src/A.sol:A:{ADDRESS}"),
+        format!("src/B.sol:B:{ADDRESS}"),
+    ];
+    let dir = fixture(&format!(
+        "{}libraries = {libraries:?}\n[script]\n{SOURCE}command='true'\n",
+        forge()
+    ));
     let root = dir.path();
     let run = |check: &str, flag: &str, value: &str| {
         let mut cmd = cli(root);
         cmd.env("PATH", format!("{}:/usr/bin:/bin", root.display()))
             .env("EXPECTED_BUNDLE", BUNDLE)
+            .env("EXPECTED_LIBRARIES", libraries.join(","))
             .args(["run", MANIFEST_PATH, "--check", check, flag, value]);
         cmd
     };
@@ -418,6 +432,7 @@ case "$1" in
     test "$1" = forge
     case "$image" in ghcr.io/foundry-rs/foundry@sha256:*) ;; *) exit 1 ;; esac
     test "$6" = snapshot
+    test "$7" = "$EXPECTED_LIBRARIES"
     printf '{"suite":{"test_results":{"test()":{"status":"%s"}}}}' "${TEST_STATUS:-Success}" > "$results/tests.json"
     if test -n "${REPORT_PADDING:-}"; then
         printf '%*s' "$REPORT_PADDING" '' >> "$results/tests.json"

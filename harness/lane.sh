@@ -17,7 +17,8 @@ else
 fi
 
 if [[ $check == forge ]]; then
-  export FOUNDRY_PROFILE="$5"
+  export FOUNDRY_PROFILE="$5" RPC_TEMPO=https://rpc.tempo.xyz
+  if [[ -n $7 ]]; then export FOUNDRY_LIBRARIES="$7"; fi
   args=("$6" --network tempo --hardfork "tempo:$fork" --fuzz-seed 0x1 --json-file /results/tests.json)
   if [[ $6 == snapshot ]]; then args+=(--snap /results/snapshot); fi
   exec forge "${args[@]}"
