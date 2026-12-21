@@ -1,25 +1,51 @@
 # integration-list
 First-class Tempo integrations: protocols list their contracts, tests and contacts to get explorer labels and release compatibility checks
 
-Register a protocol to compare your public tests on the released Tempo hardfork
-and the next one. An advisory run gives you a GitHub Actions link, two sets of
-test logs, and a gas diff when requested. A new nightly regression opens an issue.
+## Register explorer labels
 
-## Join
+Open a PR adding just `protocols/<name>/manifest.toml`. Replace the sample
+addresses and owner below with your own. Use a lowercase slug matching the folder.
 
-1. Copy [the Aave example](protocols/aave/manifest.toml) to
-   `protocols/<name>/manifest.toml`. Use a lowercase slug matching the folder.
-   Add a short README with setup assumptions and the tests covered.
-2. Start at `tier = "advisory"`. List at least one GitHub user or team in
-   `owners`. A shared Slack channel can be registered with a Tempo maintainer.
-   Never add a webhook, API key or private RPC URL.
-3. Pick one or more checks. Pin public GitHub projects to full 40-character
-   lowercase commit SHAs. Include dependencies as pinned submodules. Keep
-   protocol source and scripts in your repository.
-4. Run `python3 harness/registry.py` and `python3 -m unittest discover -s harness`
-   with Python 3.11 or newer. Open a PR touching only your folder. A Tempo
-   maintainer reviews every pin and registers individual contributors in
-   `CODEOWNERS` before their next update.
+```toml
+name = "example"
+owners = ["@example"]
+
+[addresses.mainnet]
+"0x1111111111111111111111111111111111111111" = "Example Pool"
+"0x2222222222222222222222222222222222222222" = "Example Oracle"
+```
+
+Use `[addresses.moderato]` for testnet. You can list both networks. Addresses
+are unique per network, ignoring case. Labels are 1–64 characters, start with
+a letter or digit, and use plain ASCII. Include the protocol name in the label.
+Link your project's deployment records in the PR so a maintainer can verify
+the claim. Once merged, the explorer picks up the labels on its next refresh.
+A label doesn't verify token status or contract source.
+
+That's all you need for labels. No repository pin, tier, tests or replay is
+required. You can validate locally with `python3 harness/registry.py` using
+Python 3.11 or newer. A maintainer registers individual contributors in
+`CODEOWNERS` before their next update.
+
+## Opt into compatibility checks
+
+Add any of these sections to the same manifest. You can also register tests
+alone, as in the [Aave pilot](protocols/aave/manifest.toml). The default tier
+is `advisory`. Pin repositories to full lowercase commit SHAs. Keep protocol
+code and scripts in your repository. Never include secrets or private RPC URLs.
+
+To replay the addresses you registered, add
+
+```toml
+[shadow]
+enabled = true
+```
+
+When you list both networks, also set `chain = "mainnet"` or `chain = "moderato"`
+under `[shadow]`. Replay accepts up to 64 addresses on one network per protocol.
+To watch a different set without publishing labels, supply `chain` and an explicit
+`contracts` array instead of `enabled`. A finding applies to the whole block.
+No coverage and uncaptured reads are inconclusive.
 
 `[forge]` accepts `repo`, `rev`, optional `profile` (defaults to `default`) and
 `gas` (defaults to false). Both lanes run `forge test`. With gas enabled, each
@@ -30,12 +56,6 @@ configured in the project. Test failures are reported independently of gas chang
 `command = "forge script script/Deploy.s.sol --broadcast"`. Each lane gets a
 fresh node on chain 1337. Its RPC is available as `ETH_RPC_URL`. Use only the
 well-known dev accounts and never send funds to them.
-
-`[shadow]` accepts `chain` (`mainnet` or `moderato`) and `contracts` (one to
-64 distinct 20-byte hex addresses). Tempo compares recent historical blocks
-whose account witness includes one of the addresses. Results are attributed
-at block granularity. No coverage and uncaptured reads are inconclusive.
-A gas-only change is outside the shadow comparison.
 
 ## Interpreting results
 

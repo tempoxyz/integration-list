@@ -5,7 +5,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from manifest import LIMIT, parse, require
+from manifest import parse, require, validate_registry
 
 
 def registry(root):
@@ -16,7 +16,7 @@ def registry(root):
         require(not folder.is_symlink() and not path.is_symlink(), "symlink in registry")
         require(path.is_file() and path.stat().st_size <= 16384, "invalid manifest file")
         entries[folder.name] = parse(path.read_bytes(), folder.name)
-    require(0 < len(entries) <= LIMIT, "invalid registry size")
+    validate_registry(entries)
     return entries
 
 
