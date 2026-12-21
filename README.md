@@ -5,11 +5,11 @@ Register explorer labels, opt into compatibility checks, or do both.
 ## Register explorer labels
 
 Open a PR adding just `protocols/<name>/manifest.toml`. Replace the sample
-addresses and owner below with your own. Use a lowercase slug matching the folder.
+addresses and owners below with your own. Use a lowercase slug matching the folder.
 
 ```toml
 name = "example"
-owners = ["@example"]
+owners = ["@alice", "@bob"]
 
 [addresses.mainnet]
 "0x1111111111111111111111111111111111111111" = "Example Pool"
@@ -24,8 +24,18 @@ Link your project's deployment records in the PR so a maintainer can verify
 the claim. Once merged, the explorer picks up the labels on its next refresh.
 A label doesn't verify token status or contract source.
 
-Labels require no repository pin, tier, tests or replay. A maintainer registers
-individual contributors in `CODEOWNERS` before their next update.
+Labels require no repository pin, tier, tests or replay.
+
+## Project owners
+
+List up to eight trusted GitHub handles in `owners`, including at least one
+individual. Once merged, those individuals can open PRs to update the project's
+`manifest.toml` and `README.md`, including contracts, tests and the owner list.
+A new owner gains access only after the change merges. `@org/team` entries
+receive alerts only.
+
+Any `@tempoxyz` member can propose changes across the repository. Only Tempo
+can change tiers. Project ownership grants no repository write or merge access.
 
 ## Opt into compatibility checks
 
@@ -117,10 +127,15 @@ Vendor dependencies in that commit. Private results do not affect Tempo releases
 
 ## Maintainers
 
-Require approval for every outside contributor before running CI. Install a
-branch ruleset requiring the validation check, fresh Tempo review on every
-push, CODEOWNER review, and no direct pushes. Restrict changes to `.github/`,
-`CODEOWNERS`, `action.yml`, `Cargo.*`, `src/`, `tests/` and `harness/` to Tempo maintainers.
+Require approval for every outside contributor before running CI. Require the
+`validate` check, fresh Tempo review on every push and no direct pushes.
+Verify a new project's initial owners and deployment records before merging.
+
+GitHub's `CODEOWNERS` routes reviews to listed maintainers. Replace the wildcard
+list with a visible all-member Tempo team once it has explicit write access.
+Enable required code owner review for that team. The registry checks the PR's
+author against GitHub org membership and the base manifest.
+
 Reject any PR changing workflow permissions or runner pools before approving its execution.
 Keep all jobs on GitHub-hosted runners with no secrets, OIDC or repository
 permissions. The trusted workflow reads manifest data at one commit and GitHub

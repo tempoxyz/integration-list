@@ -23,7 +23,7 @@ enum Cli {
         #[arg(default_value = ".")]
         root: PathBuf,
     },
-    /// Compare a proposed registry against this checkout using git diff -z on stdin.
+    /// Check a non-member PR against this checkout using git diff --name-only -z on stdin.
     Review {
         proposed: PathBuf,
         #[arg(long)]
@@ -48,19 +48,7 @@ fn main() -> Result<()> {
         Cli::Review { proposed, author } => {
             let proposed = registry(&proposed)?;
             let changed = io::read_to_string(io::stdin())?;
-            let codeowners = fs::read_to_string("CODEOWNERS")?;
             let base = registry(Path::new("."))?;
-            let owns = |pattern: &str| {
-                codeowners
-                    .lines()
-                    .rev()
-                    .map(str::split_whitespace)
-                    .find_map(|mut row| (row.next() == Some(pattern)).then_some(row))
-                    .is_some_and(|mut row| row.any(|owner| owner == author))
-            };
-            if owns("*") {
-                return Ok(());
-            }
             let mut paths = changed.split_terminator('\0').peekable();
             let name = paths
                 .peek()
@@ -77,22 +65,23 @@ fn main() -> Result<()> {
                 )),
                 "outside PRs may update only one protocol"
             );
-            let tier = |entries: &[Manifest]| {
-                entries
-                    .iter()
-                    .find(|entry| entry.name == name)
-                    .map(|entry| entry.tier)
-            };
-            let base_tier = tier(&base);
-            let proposed_tier = tier(&proposed).ok_or_eyre("missing proposed protocol")?;
+            let proposed = proposed
+                .iter()
+                .find(|entry| entry.name == name)
+                .ok_or_eyre("missing proposed protocol")?;
+            let current = base.iter().find(|entry| entry.name == name);
             ensure!(
-                proposed_tier == base_tier.unwrap_or_default(),
+                proposed.tier == current.map(|entry| entry.tier).unwrap_or_default(),
                 "Tempo owns tier"
             );
-            ensure!(
-                base_tier.is_none() || owns(&format!("/{prefix}")),
-                "author does not own this entry"
-            );
+            if let Some(entry) = current {
+                ensure!(
+                    entry
+                        .codeowners()
+                        .any(|owner| owner.eq_ignore_ascii_case(&author)),
+                    "author does not own this entry"
+                );
+            }
         }
         Cli::Plan => {
             let mut entries = registry(Path::new("."))?;

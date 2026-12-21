@@ -115,6 +115,11 @@ fn rejects_invalid_fields(fields: &str, expected: &str) {
     "invalid label"
 )]
 #[test_case("@example", "@bad user", "invalid owner")]
+#[test_case(
+    "@example",
+    "@project/team",
+    "owners must include an individual GitHub user"
+)]
 #[test_case("name='example'", "name='other'", "name must match directory")]
 #[test_case(
     "[addresses.mainnet]",
@@ -215,15 +220,10 @@ fn rejects_oversized_and_symlinked_manifests() {
 }
 
 #[test]
-fn review_uses_base_ownership_and_tier() {
+fn review_uses_merged_project_owners_and_tier() {
     let text = format!("{HEADER}{LABEL}");
-    let dir = fixture(&text);
-    let proposed = fixture(&text);
-    fs::write(
-        dir.path().join("CODEOWNERS"),
-        "* @tempo\n/protocols/example/ @alice\n",
-    )
-    .unwrap();
+    let dir = fixture(&text.replace("'@example'", "'@Alice', '@bob', '@example/team'"));
+    let proposed = fixture(&text.replace("@example", "@mallory"));
     let review = |author: &str, paths: &str| {
         let mut child = cli(dir.path())
             .arg("review")
@@ -250,11 +250,15 @@ fn review_uses_base_ownership_and_tier() {
     );
     assert_eq!(success(review("@new", "protocols/new/manifest.toml")), "");
     assert_eq!(success(review("@alice", MANIFEST_PATH)), "");
-    failure(
-        review("@mallory", MANIFEST_PATH),
-        "author does not own this entry",
-    );
+    assert_eq!(success(review("@bob", "protocols/example/README.md")), "");
+    for author in ["@mallory", "@example/team", "@example"] {
+        failure(
+            review(author, MANIFEST_PATH),
+            "author does not own this entry",
+        );
+    }
     for paths in [
+        "CODEOWNERS".to_owned(),
         format!("{MANIFEST_PATH}\0src/main.rs\0"),
         format!("{MANIFEST_PATH}\0protocols/other/README.md"),
     ] {
@@ -269,7 +273,17 @@ fn review_uses_base_ownership_and_tier() {
         &format!("{HEADER}tier='blocking'\n{LABEL}[shadow]\nenabled=true"),
     );
     failure(review("@alice", MANIFEST_PATH), "Tempo owns tier");
-    assert_eq!(success(review("@tempo", MANIFEST_PATH)), "");
+    write_protocol(&dir, "example", &text.replace("@example", "@mallory"));
+    write_protocol(
+        &proposed,
+        "example",
+        &forge().replace("@example", "@mallory"),
+    );
+    assert_eq!(success(review("@mallory", MANIFEST_PATH)), "");
+    failure(
+        review("@bob", MANIFEST_PATH),
+        "author does not own this entry",
+    );
 }
 
 fn executable(root: &Path, name: &str, body: &str) {

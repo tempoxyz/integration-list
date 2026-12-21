@@ -30,7 +30,7 @@ pub(crate) struct Manifest {
     /// Only Tempo can promote a protocol to blocking.
     #[serde(default)]
     pub tier: Tier,
-    /// GitHub users or teams to notify on regressions.
+    /// Individual GitHub logins can update this protocol. Teams receive alerts only.
     owners: Vec<String>,
     /// Opt in to the protocol's preconfigured Slack route.
     contact: Option<String>,
@@ -67,6 +67,10 @@ impl Manifest {
         for owner in &entry.owners {
             ensure_matches!(owner, "@[a-zA-Z0-9-]{1,39}(/[a-zA-Z0-9_-]{1,64})?", "owner");
         }
+        ensure!(
+            entry.codeowners().next().is_some(),
+            "owners must include an individual GitHub user"
+        );
         if let Some(contact) = &entry.contact {
             ensure_matches!(contact, "slack:#[a-z0-9_-]{1,80}", "contact");
         }
@@ -133,6 +137,14 @@ impl Manifest {
             ensure!(!script.command.trim().is_empty(), "empty command");
         }
         Ok(entry)
+    }
+
+    /// Individual GitHub logins trusted to update this protocol.
+    pub fn codeowners(&self) -> impl Iterator<Item = &str> {
+        self.owners
+            .iter()
+            .map(String::as_str)
+            .filter(|owner| !owner.contains('/'))
     }
 
     /// Whether this protocol counts toward the limit on entries with checks.
