@@ -76,11 +76,11 @@ mainnet_args() {
   local eth=${ETH_MAINNET_RPC:-https://ethereum-rpc.publicnode.com} tx receipt
   tx=$(rpc "$eth" eth_getTransactionByHash "[\"$1\"]" | jq -ec .result) || exit 126
   receipt=$(rpc "$eth" eth_getTransactionReceipt "[\"$1\"]" | jq -ec .result) || exit 126
-  jq -e --arg to "${2,,}" --arg selector "$(cast sig "$3")" --argjson receipt "$receipt" \
-    '.to == $to and .input[:10] == $selector and $receipt.status == "0x1"' <<<"$tx" >/dev/null ||
+  jq -e --arg to "$2" --arg selector "$(cast sig "$3")" --argjson receipt "$receipt" \
+    '.to == ($to | ascii_downcase) and .input[:10] == $selector and $receipt.status == "0x1"' <<<"$tx" >/dev/null ||
     { echo "Unexpected source transaction $1" >&2; return 1; }
   printf 'Ethereum %s: %d gas\n' "$1" "$(jq -r .gasUsed <<<"$receipt")" >&2
-  cast calldata-decode --json "$3" "$(jq -r .input <<<"$tx")" | jq -er '.data[]'
+  cast calldata-decode --json "$3" "$(jq -r .input <<<"$tx")" | jq -er '(.data? // .)[]'
 }
 
 # Encode one call of a synthetic flow: from, to, signature, arguments.
