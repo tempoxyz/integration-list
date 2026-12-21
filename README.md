@@ -61,7 +61,8 @@ enabled = true
 For a subset or unlabeled contracts, replace `enabled` with
 `contracts = ["0x1111111111111111111111111111111111111111"]`. Explicit lists
 default to mainnet. Add `chain = "moderato"` to either form for testnet.
-Watch up to 64 addresses on one network. Findings apply to whole blocks.
+Watch up to 64 addresses on one network. A finding applies to each watched
+address the affected transaction read or changed on the canonical chain.
 
 ### Forge tests and gas snapshots
 
