@@ -410,7 +410,7 @@ fn lane_verifies_before_pull_and_isolates_outputs() {
         "docker",
         r#"echo "$1" >> calls
 case "$1" in
-  inspect) echo T15 ;;
+  inspect) echo "${MODE-false} T15" ;;
   run)
     for flag in --cap-drop=ALL --security-opt=no-new-privileges --workdir=/tmp --entrypoint=bash; do
         case " $* " in *" $flag "*) ;; *) exit 1 ;; esac
@@ -458,6 +458,16 @@ esac"#,
     let args = fs::read_to_string(root.join("verification")).unwrap();
     assert!(args.contains("--certificate-identity https://github.com/tempoxyz/tempo/.github/workflows/integration-bundle.yml@refs/heads/main"));
     assert!(args.contains("--certificate-oidc-issuer https://token.actions.githubusercontent.com"));
+    assert!(args.contains("-a compat=false"));
+    failure(
+        script(BUNDLE).arg("--compat").output().unwrap(),
+        "bundle signature verification failed",
+    );
+    assert!(
+        fs::read_to_string(root.join("verification"))
+            .unwrap()
+            .contains("-a compat=true")
+    );
     assert!(!root.join("calls").exists());
     executable(root, "cosign", "exit 0");
     executable(root, "git", "echo wrong-revision");
@@ -470,6 +480,25 @@ esac"#,
         "pull\ninspect\n"
     );
     success(script(BUNDLE).output().unwrap());
+    failure(
+        script(BUNDLE).env("MODE", "true").output().unwrap(),
+        "bundle mode mismatch",
+    );
+    failure(
+        script(BUNDLE).env("MODE", "").output().unwrap(),
+        "missing bundle labels",
+    );
+    failure(
+        script(BUNDLE).arg("--compat").output().unwrap(),
+        "bundle mode mismatch",
+    );
+    success(
+        script(BUNDLE)
+            .arg("--compat")
+            .env("MODE", "true")
+            .output()
+            .unwrap(),
+    );
     assert!(!root.join("gas.txt").exists());
     failure(
         script(BUNDLE).env("SCRIPT_EXIT", "1").output().unwrap(),

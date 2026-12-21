@@ -33,6 +33,9 @@ pub(crate) struct Run {
     /// Signed RPC bundle by digest for script checks.
     #[arg(long, conflicts_with = "hardfork")]
     bundle: Option<String>,
+    /// Require an advisory PR bundle instead of a release bundle.
+    #[arg(long, requires = "bundle")]
+    compat: bool,
     /// Tempo hardfork with a reviewed upstream Forge release.
     #[arg(long)]
     hardfork: Option<String>,
@@ -89,7 +92,7 @@ impl Run {
                     .bundle
                     .as_deref()
                     .ok_or_eyre("script requires --bundle")?;
-                let fork = verify_and_pull_bundle(bundle)?;
+                let fork = verify_and_pull_bundle(bundle, self.compat)?;
                 configure_lane(bundle, "script", &fork);
                 docker.args([&spec.repo, &spec.rev, &spec.command]);
                 (&spec.rev, false)
@@ -239,7 +242,7 @@ fn pull(image: &str) -> Result<()> {
     run(Command::new("docker").args(["pull", image]), 5 * 60).wrap_err("lane image unavailable")
 }
 
-fn verify_and_pull_bundle(bundle: &str) -> Result<String> {
+fn verify_and_pull_bundle(bundle: &str, compat: bool) -> Result<String> {
     ensure_matches!(
         bundle,
         r"ghcr\.io/tempoxyz/tempo-integration@sha256:[0-9a-f]{64}",
@@ -248,6 +251,8 @@ fn verify_and_pull_bundle(bundle: &str) -> Result<String> {
     run(
         Command::new("cosign").args([
             "verify",
+            "-a",
+            &format!("compat={compat}"),
             "--certificate-identity",
             SIGNER,
             "--certificate-oidc-issuer",
@@ -258,14 +263,16 @@ fn verify_and_pull_bundle(bundle: &str) -> Result<String> {
     )
     .wrap_err("bundle signature verification failed")?;
     pull(bundle)?;
-    let fork = run_capture(Command::new("docker").args([
+    let labels = run_capture(Command::new("docker").args([
         "inspect",
         "-f",
-        r#"{{index .Config.Labels "xyz.tempo.hardfork"}}"#,
+        r#"{{index .Config.Labels "xyz.tempo.compat"}} {{index .Config.Labels "xyz.tempo.hardfork"}}"#,
         bundle,
     ]))?;
-    ensure_matches!(&fork, "T[0-9]+", "hardfork");
-    Ok(fork)
+    let (mode, fork) = labels.split_once(' ').ok_or_eyre("missing bundle labels")?;
+    ensure!(mode.parse::<bool>()? == compat, "bundle mode mismatch");
+    ensure_matches!(fork, "T[0-9]+", "hardfork");
+    Ok(fork.to_owned())
 }
 
 fn run(cmd: &mut Command, seconds: u64) -> Result<()> {

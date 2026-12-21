@@ -16,6 +16,10 @@ on:
         description: Candidate hardfork or signed RPC digest
         type: string
         required: true
+      compat:
+        description: Require an advisory PR bundle for the script candidate
+        type: boolean
+        default: false
       registry:
         description: Expected registry commit
         type: string
@@ -80,11 +84,13 @@ jobs:
           CHECK: ${{ matrix.check }}
           PROTOCOL: ${{ matrix.protocol }}
           TARGET: ${{ inputs[matrix.lane] }}
+          COMPAT: ${{ inputs.compat && matrix.lane == 'candidate' && matrix.check == 'script' }}
         run: |
           chmod +x target/debug/tempo-integration
-          flag=--bundle
-          if [[ $CHECK == forge ]]; then flag=--hardfork; fi
-          target/debug/tempo-integration run "protocols/$PROTOCOL/manifest.toml" --check "$CHECK" "$flag" "$TARGET" || {
+          args=(--bundle "$TARGET")
+          if [[ $CHECK == forge ]]; then args=(--hardfork "$TARGET"); fi
+          if [[ $COMPAT == true ]]; then args+=(--compat); fi
+          target/debug/tempo-integration run "protocols/$PROTOCOL/manifest.toml" --check "$CHECK" "${args[@]}" || {
             [[ $? == 10 ]] || exit 1
             echo "failed=true" >> "$GITHUB_OUTPUT"
           }

@@ -14,6 +14,10 @@ inputs:
   bundle:
     description: Signed RPC bundle by digest for script checks
     required: false
+  compat:
+    description: Require an advisory PR bundle for a script check
+    default: "false"
+    required: false
   hardfork:
     description: Hardfork with an upstream Forge pin for advisory checks
     required: false
@@ -29,12 +33,14 @@ runs:
         SOURCE_CHECKOUT: ${{ inputs.checkout }}
         FORK: ${{ inputs.hardfork }}
         BUNDLE: ${{ inputs.bundle }}
+        COMPAT: ${{ inputs.compat }}
       run: |
         set -euo pipefail
         # Resolve Cargo configuration from the pinned action, not the caller's checkout.
         (cd "$GITHUB_ACTION_PATH" && cargo build --locked --target-dir target)
         args=("$MANIFEST" --check "$CHECK")
         if [[ -n "$BUNDLE" ]]; then args+=(--bundle "$BUNDLE"); fi
+        if [[ $CHECK == script && -n "$BUNDLE" && $COMPAT == true ]]; then args+=(--compat); fi
         if [[ -n "$FORK" ]]; then args+=(--hardfork "$FORK"); fi
         if [[ -n "$SOURCE_CHECKOUT" ]]; then args+=(--checkout "$SOURCE_CHECKOUT"); fi
         "$GITHUB_ACTION_PATH/target/debug/tempo-integration" run "${args[@]}"
