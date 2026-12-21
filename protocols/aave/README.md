@@ -7,6 +7,19 @@ configuration, handover and the activated market. When updating the pin, sync
 
 Shadow replay watches [Aave's Tempo contracts](https://github.com/aave-dao/aave-address-book/blob/3445adc95aa890d93dc8f194fea91fe926e6e325/src/AaveV4Tempo.sol).
 
+## Run both regressions
+
+Both regressions must reproduce for the suite to pass. Default tests and nightly
+jobs skip these checks. Run from this repo with Docker, Rust 1.100, the
+[Tempo build prerequisites](https://github.com/tempoxyz/tempo#readme), Bash, curl, jq and sha256sum.
+
+```sh
+git clone --filter=blob:none --no-checkout https://github.com/tempoxyz/tempo.git ../tempo-t17
+git -C ../tempo-t17 checkout --detach e6d5af8f02c11275a1b78022b2ff8dadd1f6e32b
+(cd ../tempo-t17 && cargo build --locked -p tempo --bin tempo -p tempo-xtask --bin tempo-xtask)
+PATH="$PWD/../tempo-t17/target/debug:$PATH" cargo test --locked --test aave -- --ignored
+```
+
 ## Reproduce the original Hub deployment
 
 Run [`tests/aave/hub.sh`](../../tests/aave/hub.sh) with Docker. It checks the
@@ -26,15 +39,4 @@ in local simulations. The [reproducer](../../tests/aave/t17.sh) requires T17 to
 hit the default 50M RPC cap during estimation. T16 at defaults and T17 with a 100M RPC cap
 must reproduce the mainnet runtime bytecode.
 
-Run from this repo with Rust 1.100, [Tempo build prerequisites](https://github.com/tempoxyz/tempo#readme),
-Bash, curl, jq and sha256sum.
-
-```sh
-git clone --filter=blob:none --no-checkout https://github.com/tempoxyz/tempo.git ../tempo-t17
-git -C ../tempo-t17 checkout --detach e6d5af8f02c11275a1b78022b2ff8dadd1f6e32b
-(cd ../tempo-t17 && cargo build --locked -p tempo --bin tempo -p tempo-xtask --bin tempo-xtask)
-PATH="$PWD/../tempo-t17/target/debug:$PATH" tests/aave/t17.sh
-```
-
 For a single dev node, run `ETH_RPC_URL=... tests/aave/risk-steward.sh`.
-Both reproducers are independent of nightly checks.
