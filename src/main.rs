@@ -10,6 +10,7 @@ use std::{
     collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
+    process::ExitCode,
 };
 
 const MAX_PROTOCOLS: usize = 256;
@@ -35,7 +36,7 @@ enum Cli {
         #[arg(long)]
         check: Option<Check>,
         /// Fail planning if either requested advisory fork has no Forge pin.
-        #[arg(long, num_args = 2, requires = "check")]
+        #[arg(long, num_args = 2, action = clap::ArgAction::Set, requires = "check")]
         forks: Vec<String>,
     },
     /// Run an advisory Forge suite or a script against a signed RPC bundle.
@@ -49,7 +50,7 @@ struct Lane<'a> {
     protocol: &'a str,
 }
 
-fn main() -> Result<()> {
+fn main() -> Result<ExitCode> {
     match Cli::parse() {
         Cli::Validate { root } => println!("Validated {} protocols", registry(&root)?.len()),
         Cli::Review { proposed, author } => {
@@ -133,9 +134,9 @@ fn main() -> Result<()> {
             println!("lanes={}", serde_json::to_string(&lanes)?);
             println!("gas={}", serde_json::to_string(&gas)?);
         }
-        Cli::Run(run) => run.execute()?,
+        Cli::Run(run) => return run.execute(),
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 fn registry(root: &Path) -> Result<Vec<Manifest>> {

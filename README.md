@@ -43,14 +43,16 @@ in your repo. Never include secrets or private RPC URLs.
   if both networks are listed. For a custom list, replace `enabled` with `chain`
   and `contracts`. Replay accepts up to 64 addresses on one chain per project.
   Findings apply to whole blocks. Missing coverage and uncaptured reads are inconclusive.
-- `[forge]` — Run `forge test` with `profile = "default"` unless overridden.
-  Set `gas = true` for `forge snapshot`. Fork tests require public endpoints.
-  The two [pinned upstream images](src/lane.rs) execute their own Tempo code.
-  This compares hardforks and toolchains, not a particular Tempo commit.
+- `[forge]` — Compare hardforks using the same [pinned Forge release](src/lane.rs)
+  and fuzz seed. Each lane runs `forge test` or, with `gas = true`, `forge snapshot`.
+  The profile defaults to `default`. Fork tests require public endpoints.
+  Forge runs its embedded Tempo revision. Empty or fully skipped suites are invalid.
 - `[script]` — Run a command such as `command = "bash scripts/check.sh"` against
   each actual node at `ETH_RPC_URL` on chain 1337. The RPC image includes Bash,
   curl, jq and Git. Bring any extra tooling your script needs. Use only dev accounts.
+  Exit 0 to pass or 1–125 to fail. Higher exit codes invalidate the run.
 
+Setup failures invalidate the comparison and never count toward demotion.
 Two passing lanes are compatible. A failed baseline means a broken test.
 A candidate-only failure is breaking. Forge and gas are always advisory.
 Only scripts and shadow replay can hold a release, after 30 compatible nights,
@@ -72,7 +74,7 @@ tempo-integration run protocols/my-protocol/manifest.toml --check script --bundl
 ```
 
 Run untrusted code on disposable runners without credentials. Only the temporary
-results directory is mounted. A missing Forge pin means unavailable coverage.
+results directory is mounted. The CLI exits with 10 for protocol failures.
 
 ## Private CI
 

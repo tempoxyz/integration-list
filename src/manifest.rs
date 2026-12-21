@@ -75,10 +75,10 @@ impl Manifest {
             entry.addresses.as_ref().is_none_or(|nets| !nets.is_empty()),
             "empty networks"
         );
-        if !entry.has_checks() {
-            ensure!(entry.addresses.is_some(), "no addresses or checks");
-            ensure!(entry.tier == Tier::Advisory, "blocking requires checks");
-        }
+        ensure!(
+            entry.addresses.is_some() || entry.has_checks(),
+            "no addresses or checks"
+        );
         ensure!(
             entry.tier != Tier::Blocking || entry.has_release_checks(),
             "blocking requires script or shadow"
@@ -188,7 +188,7 @@ enum Shadow {
     },
 }
 
-/// Run advisory tests with the upstream Forge pin for each hardfork.
+/// Run advisory tests with the pinned Forge release.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Forge {
@@ -198,7 +198,7 @@ pub(crate) struct Forge {
     pub rev: String,
     /// Foundry profile, defaulting to `default`.
     pub profile: Option<String>,
-    /// Capture a gas snapshot after tests pass.
+    /// Run the suite with gas snapshots.
     #[serde(default)]
     pub gas: bool,
 }

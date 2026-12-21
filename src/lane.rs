@@ -1,17 +1,22 @@
 use crate::manifest::{Manifest, ensure_matches};
 use clap::{Args, ValueEnum};
 use eyre::{OptionExt, Result, WrapErr, bail, ensure};
+use serde::Deserialize;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs::{self, Permissions},
     io::{self, BufRead, BufReader, Read, Seek, Write},
     os::unix::fs::PermissionsExt,
-    path::PathBuf,
-    process::Command,
+    path::{Path, PathBuf},
+    process::{Command, ExitCode, ExitStatus},
     time::Duration,
 };
 use wait_timeout::ChildExt;
 
+// v1.11.0, Tempo c600587
+const FORGE: &str = "ghcr.io/foundry-rs/foundry@sha256:73cea6c040a2389ba81024b192450226be495638e390d3aa1a943c69b4d94610";
+// The workflow reports only this exit code as a protocol failure.
+const PROTOCOL_FAILURE: u8 = 10;
 const SIGNER: &str =
     "https://github.com/tempoxyz/tempo/.github/workflows/integration-bundle.yml@refs/heads/main";
 const LANE_SCRIPT: &str = include_str!("../harness/lane.sh");
@@ -22,7 +27,7 @@ const SETUP_TIMEOUT_SECS: u64 = 2 * 60;
 pub(crate) struct Run {
     /// Path to protocols/NAME/manifest.toml.
     manifest: PathBuf,
-    // Must have a matching section in the manifest.
+    /// Check declared in the manifest.
     #[arg(long)]
     check: Check,
     /// Signed RPC bundle by digest for script checks.
@@ -37,42 +42,57 @@ pub(crate) struct Run {
 }
 
 impl Run {
-    /// Verify before pulling the bundle or exporting source. Save requested snapshots to `gas.txt`.
-    pub fn execute(self) -> Result<()> {
+    /// Return exit code 10 for failed protocol checks. Setup errors invalidate the comparison.
+    pub fn execute(self) -> Result<ExitCode> {
         let entry = Manifest::read_and_claim(&self.manifest, &mut HashSet::new())
             .wrap_err_with(|| self.manifest.display().to_string())?;
-        let (kind, repo, rev, profile, gas, command) = match self.check {
+        let results = tempfile::tempdir()?;
+        let dir = results.path().join("results");
+        fs::create_dir(&dir)?;
+        let mut docker = Command::new("docker");
+        docker.args([
+            "run",
+            "--rm",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--pids-limit=1024",
+            "--memory=10g",
+            "-v",
+            &format!("{}:/results", dir.display()),
+            "--workdir=/tmp",
+            "--entrypoint=bash",
+        ]);
+        let mut configure_lane = |image: &str, kind: &str, fork: &str| {
+            println!("{} {kind} {fork} {image}", entry.name);
+            docker.args([image, "-c", LANE_SCRIPT, "lane", kind, fork]);
+        };
+        let (rev, gas) = match self.check {
             Check::Forge => {
                 let spec = entry.forge.as_ref().ok_or_eyre("no forge check")?;
+                let fork = self
+                    .hardfork
+                    .as_deref()
+                    .ok_or_eyre("forge requires --hardfork")?;
+                let image = forge_image(fork)?;
+                pull(image)?;
                 let profile = spec.profile.as_deref().unwrap_or("default");
-                ("forge", &spec.repo, &spec.rev, profile, spec.gas, "")
+                let mode = if spec.gas { "snapshot" } else { "test" };
+                configure_lane(image, "forge", fork);
+                docker.args([&spec.repo, &spec.rev, profile, mode]);
+                (&spec.rev, spec.gas)
             }
             Check::Script => {
                 let spec = entry.script.as_ref().ok_or_eyre("no script check")?;
-                let command = spec.command.as_str();
-                ("script", &spec.repo, &spec.rev, "default", false, command)
-            }
-        };
-        let (image, fork) = match self.check {
-            Check::Forge => {
-                let fork = self.hardfork.ok_or_eyre("forge requires --hardfork")?;
-                let image = forge_image(&fork)?;
-                pull(image)?;
-                (image, fork)
-            }
-            Check::Script => {
                 let bundle = self
                     .bundle
                     .as_deref()
                     .ok_or_eyre("script requires --bundle")?;
-                (bundle, verify_and_pull_bundle(bundle)?)
+                let fork = verify_and_pull_bundle(bundle)?;
+                configure_lane(bundle, "script", &fork);
+                docker.args([&spec.repo, &spec.rev, &spec.command]);
+                (&spec.rev, false)
             }
         };
-        println!("{} {kind} {fork} {image}", entry.name);
-
-        let results = tempfile::tempdir()?;
-        let dir = results.path().join("results");
-        fs::create_dir(&dir)?;
         if let Some(checkout) = self.checkout {
             let git = || {
                 let mut cmd = Command::new("git");
@@ -115,49 +135,71 @@ impl Run {
                 }
             }
         });
-        let gas_flag = if gas { "true" } else { "false" };
-        let result = run(
-            Command::new("docker")
-                .args([
-                    "run",
-                    "--rm",
-                    "--cap-drop=ALL",
-                    "--security-opt=no-new-privileges",
-                    "--pids-limit=1024",
-                    "--memory=10g",
-                    "-v",
-                    &format!("{}:/results", dir.display()),
-                ])
-                .args([
-                    "--workdir=/tmp",
-                    "--entrypoint=bash",
-                    image,
-                    "-c",
-                    LANE_SCRIPT,
-                    "lane",
-                ])
-                .args([kind, &fork, repo, rev, profile, gas_flag, command])
-                .stdout(writer.try_clone()?)
-                .stderr(writer),
-            60 * 60,
-        );
+        let result = run_status(docker.stdout(writer.try_clone()?).stderr(writer), 60 * 60);
+        drop(docker); // Close both pipe writers before joining the reader.
         printer
             .join()
             .map_err(|_| eyre::eyre!("log reader failed"))??;
-        result.wrap_err("protocol lane failed")?;
+        let status = result.wrap_err("running protocol lane")?;
+        if self.check == Check::Script && status.code() == Some(i32::from(PROTOCOL_FAILURE)) {
+            return Ok(ExitCode::from(PROTOCOL_FAILURE));
+        }
+        if self.check == Check::Forge {
+            let report = dir.join("tests.json");
+            check_output(&report)?;
+            let suites: HashMap<String, Suite> = serde_json::from_slice(&fs::read(report)?)?;
+            let mut passed = false;
+            for test in suites
+                .values()
+                .flat_map(|suite| suite.test_results.values())
+            {
+                match test.status {
+                    Status::Skipped => {}
+                    Status::Success => passed = true,
+                    Status::Failure => {
+                        ensure!(status.code() == Some(1), "unexpected Forge exit {status}");
+                        return Ok(ExitCode::from(PROTOCOL_FAILURE));
+                    }
+                }
+            }
+            ensure!(passed, "no Forge tests passed");
+        }
+        ensure!(status.success(), "lane setup failed with {status}");
         if gas {
             let snapshot = dir.join("snapshot");
-            let metadata = snapshot
-                .symlink_metadata()
-                .wrap_err("missing gas snapshot")?;
-            ensure!(
-                metadata.is_file() && (1..=8_000_000).contains(&metadata.len()),
-                "invalid gas snapshot"
-            );
+            check_output(&snapshot).wrap_err("invalid gas snapshot")?;
             fs::copy(snapshot, "gas.txt").wrap_err("saving gas snapshot")?;
         }
-        Ok(())
+        Ok(ExitCode::SUCCESS)
     }
+}
+
+#[derive(Deserialize)]
+struct Suite {
+    test_results: HashMap<String, Test>,
+}
+
+#[derive(Deserialize)]
+struct Test {
+    status: Status,
+}
+
+#[derive(Deserialize)]
+enum Status {
+    Success,
+    Failure,
+    Skipped,
+}
+
+fn check_output(path: &Path) -> Result<()> {
+    let metadata = path
+        .symlink_metadata()
+        .wrap_err_with(|| format!("missing {}", path.display()))?;
+    ensure!(
+        metadata.is_file() && (1..=8_000_000).contains(&metadata.len()),
+        "invalid lane output"
+    );
+    Ok(())
 }
 
 #[derive(Clone, Copy, PartialEq, ValueEnum)]
@@ -166,19 +208,13 @@ pub(crate) enum Check {
     Script,
 }
 
-/// Return the reviewed upstream image for a Tempo hardfork, or fail if coverage is unavailable.
+/// Return the pinned Forge image only for reviewed hardforks.
 pub(crate) fn forge_image(fork: &str) -> Result<&'static str> {
-    match fork {
-        // v1.10.1, Tempo e10ed14
-        "T14" => Ok(
-            "ghcr.io/foundry-rs/foundry@sha256:477ed6a2574fcec250633915433201994a92dc7476697cda02adf684d9b42092",
-        ),
-        // v1.11.0, Tempo c600587
-        "T15" => Ok(
-            "ghcr.io/foundry-rs/foundry@sha256:73cea6c040a2389ba81024b192450226be495638e390d3aa1a943c69b4d94610",
-        ),
-        _ => bail!("Forge unavailable for {fork}"),
-    }
+    ensure!(
+        matches!(fork, "T14" | "T15"),
+        "Forge unavailable for {fork}"
+    );
+    Ok(FORGE)
 }
 
 fn pull(image: &str) -> Result<()> {
@@ -215,6 +251,12 @@ fn verify_and_pull_bundle(bundle: &str) -> Result<String> {
 }
 
 fn run(cmd: &mut Command, seconds: u64) -> Result<()> {
+    let status = run_status(cmd, seconds)?;
+    ensure!(status.success(), "command failed with {status}");
+    Ok(())
+}
+
+fn run_status(cmd: &mut Command, seconds: u64) -> Result<ExitStatus> {
     let mut child = cmd
         .spawn()
         .wrap_err_with(|| format!("starting {:?}", cmd.get_program()))?;
@@ -223,8 +265,7 @@ fn run(cmd: &mut Command, seconds: u64) -> Result<()> {
         child.wait()?;
         bail!("command exceeded {seconds} seconds");
     };
-    ensure!(status.success(), "command failed with {status}");
-    Ok(())
+    Ok(status)
 }
 
 fn run_capture(cmd: &mut Command) -> Result<String> {

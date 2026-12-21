@@ -123,7 +123,7 @@ fn rejects_invalid_fields(fields: &str, expected: &str) {
 #[test_case(
     "[addresses.mainnet]",
     "tier='blocking'\n[addresses.mainnet]",
-    "blocking requires checks"
+    "blocking requires script or shadow"
 )]
 fn rejects_invalid_registration(from: &str, to: &str, expected: &str) {
     let text = format!("{HEADER}{LABEL}").replace(from, to);
@@ -320,6 +320,9 @@ fn plans_keep_forge_and_scripts_independent() {
         success(filtered(&["forge", "--forks", "T14", "T15"])),
         plan(&forge())
     );
+    let repeated = filtered(&["forge", "--forks", "T14", "T999", "--forks", "T14", "T15"]);
+    assert_eq!(repeated.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&repeated.stderr).contains("cannot be used multiple times"));
     failure(
         filtered(&["script", "--forks", "T14", "T15"]),
         "--forks requires --check forge",
@@ -332,6 +335,34 @@ fn plans_keep_forge_and_scripts_independent() {
         filtered(&["forge", "--forks", "T14", "T999"]),
         "Forge unavailable for T999",
     );
+}
+
+#[test_case("10", "true" => 1)]
+#[test_case("0", "true" => 0)]
+#[test_case("0", "false" => 10)]
+#[test_case("0", "exit 127" => 1)]
+fn script_distinguishes_setup_from_protocol_failure(genesis_exit: &str, command: &str) -> i32 {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    executable(
+        root,
+        "git",
+        r#"case "$1" in init) mkdir protocol ;; rev-parse) echo rev ;; esac"#,
+    );
+    executable(root, "tempo-xtask", r#"exit "$GENESIS_EXIT""#);
+    executable(root, "tempo", "exec sleep 5");
+    executable(root, "curl", "echo ok");
+    executable(root, "jq", "grep -q ok");
+    Command::new("bash")
+        .current_dir(root)
+        .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+        .env("GENESIS_EXIT", genesis_exit)
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/harness/lane.sh"))
+        .args(["script", "T14", "repo", "rev", command])
+        .status()
+        .unwrap()
+        .code()
+        .unwrap()
 }
 
 #[test]
@@ -355,24 +386,32 @@ fn lane_verifies_before_pull_and_isolates_outputs() {
 case "$1" in
   inspect) echo T15 ;;
   run)
-    test "$3" = --cap-drop=ALL
-    test "$4" = --security-opt=no-new-privileges
-    test "$7" = -v
-    test "$9" = --workdir=/tmp
-    test "${10}" = --entrypoint=bash
-    test "${16}" = T15
-    if test "${15}" = script; then
-        test "${11}" = "$EXPECTED_BUNDLE"
-        test "${20}" = false
-        exit 0
+    for flag in --cap-drop=ALL --security-opt=no-new-privileges --workdir=/tmp --entrypoint=bash; do
+        case " $* " in *" $flag "*) ;; *) exit 1 ;; esac
+    done
+    while test "$1" != -c; do
+        case "$1" in
+            -v) results=${2%:/results} ;;
+            ghcr.io/*) image=$1 ;;
+        esac
+        shift
+    done
+    shift 3
+    test "$2" = T15
+    if test "$1" = script; then
+        test "$image" = "$EXPECTED_BUNDLE"
+        test "$5" = true
+        exit "${SCRIPT_EXIT:-0}"
     fi
-    test "${15}" = forge
-    case "${11}" in ghcr.io/foundry-rs/foundry@sha256:*) ;; *) exit 1 ;; esac
-    test "${20}" = true
+    test "$1" = forge
+    case "$image" in ghcr.io/foundry-rs/foundry@sha256:*) ;; *) exit 1 ;; esac
+    test "$6" = snapshot
+    printf '{"suite":{"test_results":{"test()":{"status":"%s"}}}}' "${TEST_STATUS:-Success}" > "$results/tests.json"
+    if test "${TEST_STATUS:-}" = Failure; then exit 1; fi
     echo '##[error]legacy'
     echo '::error::protocol'
     printf '\r::notice::test\n' >&2
-    if test -n "${SYMLINK_SNAPSHOT:-}"; then ln -s /etc/passwd "${8%:/results}/snapshot"; else echo gas > "${8%:/results}/snapshot"; fi ;;
+    if test -n "${SYMLINK_SNAPSHOT:-}"; then ln -s /etc/passwd "$results/snapshot"; else echo gas > "$results/snapshot"; fi ;;
 esac"#,
     );
     failure(
@@ -402,6 +441,12 @@ esac"#,
     );
     success(script(BUNDLE).output().unwrap());
     assert!(!root.join("gas.txt").exists());
+    failure(
+        script(BUNDLE).env("SCRIPT_EXIT", "1").output().unwrap(),
+        "lane setup failed",
+    );
+    let failed = script(BUNDLE).env("SCRIPT_EXIT", "10").output().unwrap();
+    assert_eq!(failed.status.code(), Some(10));
     executable(root, "cosign", "exit 1");
     failure(
         forge("T999").output().unwrap(),
@@ -415,6 +460,12 @@ esac"#,
         run("script", "--hardfork", "T15").output().unwrap(),
         "script requires --bundle",
     );
+    failure(
+        forge("T15").env("TEST_STATUS", "Skipped").output().unwrap(),
+        "no Forge tests passed",
+    );
+    let failed = forge("T15").env("TEST_STATUS", "Failure").output().unwrap();
+    assert_eq!(failed.status.code(), Some(10));
     failure(
         forge("T15").env("SYMLINK_SNAPSHOT", "1").output().unwrap(),
         "invalid gas snapshot",
