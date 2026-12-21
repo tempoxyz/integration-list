@@ -3,12 +3,14 @@ mod manifest;
 
 use clap::Parser;
 use eyre::{OptionExt, Result, WrapErr, ensure};
+use lane::Check;
 use manifest::Manifest;
 use serde::Serialize;
 use std::{
     collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
+    process::ExitCode,
 };
 
 const MAX_PROTOCOLS: usize = 256;
@@ -30,8 +32,14 @@ enum Cli {
         author: String,
     },
     /// Emit the GitHub Actions matrix and gas snapshot list.
-    Plan,
-    /// Run one protocol against a signed Tempo bundle.
+    Plan {
+        #[arg(long)]
+        check: Option<Check>,
+        /// Fail planning if either requested advisory fork has no Forge pin.
+        #[arg(long, num_args = 2, action = clap::ArgAction::Set, requires = "check")]
+        forks: Vec<String>,
+    },
+    /// Run an advisory Forge suite or a script against a signed RPC bundle.
     Run(lane::Run),
 }
 
@@ -42,7 +50,7 @@ struct Lane<'a> {
     protocol: &'a str,
 }
 
-fn main() -> Result<()> {
+fn main() -> Result<ExitCode> {
     match Cli::parse() {
         Cli::Validate { root } => println!("Validated {} protocols", registry(&root)?.len()),
         Cli::Review { proposed, author } => {
@@ -83,7 +91,18 @@ fn main() -> Result<()> {
                 "author does not own this entry"
             );
         }
-        Cli::Plan => {
+        Cli::Plan { check, forks } => {
+            if let [baseline, candidate] = forks.as_slice() {
+                ensure!(
+                    check == Some(Check::Forge),
+                    "--forks requires --check forge"
+                );
+                ensure!(
+                    baseline != candidate,
+                    "Forge comparison requires distinct hardforks"
+                );
+                lane::forge_image(&[baseline, candidate])?;
+            }
             let mut entries = registry(Path::new("."))?;
             entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
             let mut lanes = Vec::new();
@@ -97,22 +116,26 @@ fn main() -> Result<()> {
                         protocol,
                     }));
                 };
-                if let Some(forge) = &entry.forge {
+                if let Some(forge) = entry
+                    .forge
+                    .as_ref()
+                    .filter(|_| check != Some(Check::Script))
+                {
                     add("forge");
                     if forge.gas {
                         gas.push(protocol);
                     }
                 }
-                if entry.script.is_some() {
+                if check != Some(Check::Forge) && entry.script.is_some() {
                     add("script");
                 }
             }
             println!("lanes={}", serde_json::to_string(&lanes)?);
             println!("gas={}", serde_json::to_string(&gas)?);
         }
-        Cli::Run(run) => run.execute()?,
+        Cli::Run(run) => return run.execute(),
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 fn registry(root: &Path) -> Result<Vec<Manifest>> {

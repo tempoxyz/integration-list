@@ -2,8 +2,37 @@ name = "aave"
 owners = []
 tier = "advisory"
 
+[addresses.mainnet]
+"0x0a5E3925ba7d67013d3041297AB904A2204c011a" = "Aave V4 Access Manager"
+"0xBc4aF653F60Ca0be24AcB34A8738dFeA65c4d55E" = "Aave V4 Hub Configurator"
+"0x5c3ffB984c2eea678E0457f9F1403B8052caBb69" = "Aave V4 Spoke Configurator"
+"0xC80fdca153c7f09f4599a584847299BADc29859F" = "Aave V4 Treasury Spoke"
+"0x17a200Af33bb06511b1F89709659E1807BD13957" = "Aave V4 Config Engine"
+"0x2Ce400703dAcc37b7edFA99D228b8E70a4d3831B" = "Aave V4 Risk Steward"
+"0x75c61FC40bB17f74008ae035996842Fa734228bC" = "Aave V4 Core Hub"
+"0x4BD03a51f49E67eD111Fa4BE31c0a3896296ae12" = "Aave V4 Main Spoke"
+"0x732e410699824B3BCf0101b965C8A7997CC7F1F9" = "Aave V4 Main Spoke Oracle"
+"0x9970c662ebfffE0A1c765071739D839979F9FB1F" = "Aave V4 Core OUSD Tokenization Spoke"
+"0x8Cfa9d40A4C9CfdfF65ae3778B042594b1cbCDD0" = "Aave V4 Giver Position Manager"
+"0x5fD307C0B29cf3AF8d5173Ab6f30E5a67aF1ffCB" = "Aave V4 Taker Position Manager"
+"0x68e27377d6C09DE95C8334Fd447357a5685A9304" = "Aave V4 Config Position Manager"
+"0xAFF381A71495dF64bFa64E4043E2e2c9C85EC4C4" = "Aave V4 Signature Gateway"
+"0x818E84198224535FAeaEc1b583d3Ff6b812A5AF3" = "Aave V4 Liquidation Logic"
+"0x28c4F10c7582b57A251c386937336BF850921cc4" = "Aave V4 Core Interest Rate Strategy"
+
+[shadow]
+enabled = true
+
 [forge]
-repo = "https://github.com/aave-dao/aave-v3-origin"
-rev = "86f4239f036fc63919038e353bdbc8d8121f8b4f"
-profile = "default"
+repo = "https://github.com/aave/aave-v4"
+rev = "0e4c59a9999b45b711eacbb73a71967195d23e2e"
+profile = "markets"
 gas = true
+libraries = [
+  "src/spoke/libraries/LiquidationLogic.sol:LiquidationLogic:0x818E84198224535FAeaEc1b583d3Ff6b812A5AF3",
+  "src/config-engine/libraries/TokenizationSpokeDeployer.sol:TokenizationSpokeDeployer:0xa5bAe1756fd1b621351263B50Ab8008Aed87b7F8",
+  "src/config-engine/libraries/HubEngine.sol:HubEngine:0x0Ef779E001e051213a9F1588e7Dc718107B5a473",
+  "src/config-engine/libraries/SpokeEngine.sol:SpokeEngine:0x9b11C37b8c8B7f4E74ccfA0EaE48681d773D4361",
+  "src/config-engine/libraries/AccessManagerEngine.sol:AccessManagerEngine:0x92a70cf5ca317952faF5668bAe525375acAf929e",
+  "src/config-engine/libraries/PositionManagerEngine.sol:PositionManagerEngine:0x4Be21eBEe6eFC3e9d81F52f04023A9E40b2A01a6",
+]

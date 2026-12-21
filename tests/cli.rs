@@ -73,6 +73,7 @@ fn forge_matrix() {
 #[test_case("")]
 #[test_case("[shadow]\nenabled=false")]
 #[test_case("[shadow]\nenabled=true")]
+#[test_case("[shadow]\ncontracts=['0xabababababababababababababababababababab']")]
 #[test_case("[shadow]\nchain='moderato'\ncontracts=['0xabababababababababababababababababababab']")]
 fn no_forge_or_script_jobs(shadow: &str) {
     assert_eq!(
@@ -123,7 +124,7 @@ fn rejects_invalid_fields(fields: &str, expected: &str) {
 #[test_case(
     "[addresses.mainnet]",
     "tier='blocking'\n[addresses.mainnet]",
-    "blocking requires checks"
+    "blocking requires script or shadow"
 )]
 fn rejects_invalid_registration(from: &str, to: &str, expected: &str) {
     let text = format!("{HEADER}{LABEL}").replace(from, to);
@@ -136,6 +137,12 @@ fn rejects_invalid_registration(from: &str, to: &str, expected: &str) {
 #[test_case("rev = \"", "rev = \"a", "invalid rev")]
 #[test_case("rev = \"8", "rev = \"", "invalid rev")]
 #[test_case("default", "x;echo", "invalid profile")]
+#[test_case(
+    "gas = true",
+    "libraries = ['src/Lib.sol:Lib:0x1234']",
+    "invalid library"
+)]
+#[test_case("gas = true", "libraries = ['--ffi']", "invalid library")]
 #[test_case("gas = true", "gas = 'yes'", "invalid type")]
 #[test_case("gas = true", "extra = true", "unknown field")]
 #[test_case(
@@ -151,7 +158,7 @@ fn rejects_invalid_forge(from: &str, to: &str, expected: &str) {
 fn shadow_adds_no_jobs_to_the_script_matrix() {
     assert_eq!(
         plan(&format!(
-            "{HEADER}[script]\n{SOURCE}command='forge script Deploy'\n{LABEL}[shadow]\nenabled=true"
+            "{HEADER}[script]\n{SOURCE}command='bash scripts/check.sh'\n{LABEL}[shadow]\nenabled=true"
         )),
         "lanes=[{\"check\":\"script\",\"lane\":\"baseline\",\"protocol\":\"example\"},{\"check\":\"script\",\"lane\":\"candidate\",\"protocol\":\"example\"}]\ngas=[]\n"
     );
@@ -174,7 +181,7 @@ fn label_only_entries_do_not_count_toward_the_job_limit() {
 }
 
 #[test]
-fn claims_are_unique_per_chain_and_replay_needs_one_network() {
+fn claims_are_unique_per_chain() {
     let dir = fixture(&format!("{HEADER}{LABEL}"));
     let conflict = format!("{HEADER}{LABEL}")
         .replace("example", "other")
@@ -191,18 +198,10 @@ fn claims_are_unique_per_chain_and_replay_needs_one_network() {
         write_protocol(&dir, "example", &format!("{HEADER}{registration}"));
         failure(validate(&dir), "duplicate address");
     }
-    let both = format!(
-        "{HEADER}{LABEL}[addresses.moderato]\n'0x{:040x}'='Other'\n[shadow]\nenabled=true\n",
-        1
-    );
-    write_protocol(&dir, "example", &both);
-    failure(validate(&dir), "select a registered shadow chain");
-    write_protocol(&dir, "example", &format!("{both}chain='mainnet'"));
-    assert_eq!(success(validate(&dir)), "Validated 2 protocols\n");
 }
 
 #[test]
-fn replay_limit_applies_only_when_enabled() {
+fn replay_limit_applies_to_the_selected_network() {
     let labels: String = (0..65)
         .map(|i| format!("'0x{i:040x}'='Pool {i}'\n"))
         .collect();
@@ -211,6 +210,11 @@ fn replay_limit_applies_only_when_enabled() {
     assert_eq!(success(validate(&dir)), "Validated 1 protocols\n");
     write_protocol(&dir, "example", &format!("{text}[shadow]\nenabled=true"));
     failure(validate(&dir), "invalid contracts");
+    let both = format!("{text}[addresses.moderato]\n'{ADDRESS}'='Other'\n[shadow]\nenabled=true\n");
+    write_protocol(&dir, "example", &both);
+    failure(validate(&dir), "invalid contracts");
+    write_protocol(&dir, "example", &format!("{both}chain='moderato'"));
+    assert_eq!(success(validate(&dir)), "Validated 1 protocols\n");
 }
 
 #[test]
@@ -261,6 +265,7 @@ fn review_uses_merged_project_owners_and_tier() {
     }
     for paths in [
         ".github/CODEOWNERS".to_owned(),
+        "harness/forge.toml".to_owned(),
         format!("{MANIFEST_PATH}\0src/main.rs\0"),
         format!("{MANIFEST_PATH}\0protocols/other/README.md"),
     ] {
@@ -296,16 +301,109 @@ fn executable(root: &Path, name: &str, body: &str) {
 }
 
 #[test]
-fn lane_verifies_before_pull_and_isolates_outputs() {
-    let dir = fixture(&forge());
+fn plans_keep_forge_and_scripts_independent() {
+    let script = format!("[script]\n{SOURCE}command='true'\n");
+    let blocking = format!("tier='blocking'\n{}", forge());
+    failure(
+        validate(&fixture(&blocking)),
+        "blocking requires script or shadow",
+    );
+    success(validate(&fixture(&format!("{blocking}{script}"))));
+    let dir = fixture(&format!("{}{script}", forge()));
+    let filtered = |args: &[&str]| {
+        cli(dir.path())
+            .args(["plan", "--check"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(
+        success(filtered(&["script"])),
+        plan(&format!("{HEADER}{script}"))
+    );
+    assert_eq!(
+        success(filtered(&["forge", "--forks", "T14", "T15"])),
+        plan(&forge())
+    );
+    let repeated = filtered(&["forge", "--forks", "T14", "T999", "--forks", "T14", "T15"]);
+    assert_eq!(repeated.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&repeated.stderr).contains("cannot be used multiple times"));
+    failure(
+        filtered(&["script", "--forks", "T14", "T15"]),
+        "--forks requires --check forge",
+    );
+    failure(
+        filtered(&["forge", "--forks", "T14", "T14"]),
+        "Forge comparison requires distinct hardforks",
+    );
+    failure(
+        filtered(&["forge", "--forks", "T14", "T999"]),
+        "Forge unavailable for T999",
+    );
+}
+
+#[test_case("10", "true" => 1)]
+#[test_case("0", "true" => 0)]
+#[test_case("0", "false" => 10)]
+#[test_case("0", "exit 127" => 1)]
+#[test_case("0", "crash; true" => 10)]
+#[test_case("0", "crash; false" => 10)]
+fn script_distinguishes_setup_from_protocol_failure(genesis_exit: &str, command: &str) -> i32 {
+    let dir = tempdir().unwrap();
     let root = dir.path();
-    let run = |bundle: &str| {
+    executable(
+        root,
+        "git",
+        r#"case "$1" in init) mkdir protocol ;; rev-parse) echo rev ;; esac"#,
+    );
+    executable(root, "tempo-xtask", r#"exit "$GENESIS_EXIT""#);
+    executable(root, "tempo", "echo $$ > node.pid; exec sleep 5");
+    executable(root, "curl", "test -s node.pid && echo ok");
+    executable(
+        root,
+        "crash",
+        r#"pid=$(cat node.pid)
+kill "$pid"
+for _ in 1 2 3 4 5; do
+    kill -0 "$pid" 2>/dev/null || exit 0
+    sleep 0.02
+done
+exit 127"#,
+    );
+    executable(root, "jq", "grep -q ok");
+    Command::new("bash")
+        .current_dir(root)
+        .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+        .env("GENESIS_EXIT", genesis_exit)
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/harness/lane.sh"))
+        .args(["script", "T14", "repo", "rev", command])
+        .status()
+        .unwrap()
+        .code()
+        .unwrap()
+}
+
+#[test]
+fn lane_verifies_before_pull_and_isolates_outputs() {
+    let libraries = [
+        format!("src/A.sol:A:{ADDRESS}"),
+        format!("src/B.sol:B:{ADDRESS}"),
+    ];
+    let dir = fixture(&format!(
+        "{}libraries = {libraries:?}\n[script]\n{SOURCE}command='true'\n",
+        forge()
+    ));
+    let root = dir.path();
+    let run = |check: &str, flag: &str, value: &str| {
         let mut cmd = cli(root);
         cmd.env("PATH", format!("{}:/usr/bin:/bin", root.display()))
             .env("EXPECTED_BUNDLE", BUNDLE)
-            .args(["run", MANIFEST_PATH, "--check", "forge", "--bundle", bundle]);
+            .env("EXPECTED_LIBRARIES", libraries.join(","))
+            .args(["run", MANIFEST_PATH, "--check", check, flag, value]);
         cmd
     };
+    let script = |bundle: &str| run("script", "--bundle", bundle);
+    let forge = |fork: &str| run("forge", "--hardfork", fork);
     executable(root, "cosign", "echo \"$@\" > verification; exit 1");
     executable(
         root,
@@ -314,27 +412,47 @@ fn lane_verifies_before_pull_and_isolates_outputs() {
 case "$1" in
   inspect) echo T15 ;;
   run)
-    test "$3" = --cap-drop=ALL
-    test "$4" = --security-opt=no-new-privileges
-    test "$7" = -v
-    test "$9" = "$EXPECTED_BUNDLE"
-    test "${14}" = forge && test "${15}" = T15
-    test "${19}" = true
+    for flag in --cap-drop=ALL --security-opt=no-new-privileges --workdir=/tmp --entrypoint=bash; do
+        case " $* " in *" $flag "*) ;; *) exit 1 ;; esac
+    done
+    while test "$1" != -c; do
+        case "$1" in
+            -v) results=${2%:/results} ;;
+            ghcr.io/*) image=$1 ;;
+        esac
+        shift
+    done
+    shift 3
+    test "$2" = T15
+    if test "$1" = script; then
+        test "$image" = "$EXPECTED_BUNDLE"
+        test "$5" = true
+        exit "${SCRIPT_EXIT:-0}"
+    fi
+    test "$1" = forge
+    case "$image" in ghcr.io/foundry-rs/foundry@sha256:*) ;; *) exit 1 ;; esac
+    test "$6" = snapshot
+    test "$7" = "$EXPECTED_LIBRARIES"
+    printf '{"suite":{"test_results":{"test()":{"status":"%s"}}}}' "${TEST_STATUS:-Success}" > "$results/tests.json"
+    if test -n "${REPORT_PADDING:-}"; then
+        printf '%*s' "$REPORT_PADDING" '' >> "$results/tests.json"
+    fi
+    if test "${TEST_STATUS:-}" = Failure; then exit 1; fi
     echo '##[error]legacy'
     echo '::error::protocol'
     printf '\r::notice::test\n' >&2
-    if test -n "${SYMLINK_SNAPSHOT:-}"; then ln -s /etc/passwd "${8%:/results}/snapshot"; else echo gas > "${8%:/results}/snapshot"; fi ;;
+    if test -n "${SYMLINK_SNAPSHOT:-}"; then ln -s /etc/passwd "$results/snapshot"; else echo gas > "$results/snapshot"; fi ;;
 esac"#,
     );
     failure(
-        run("ghcr.io/tempoxyz/tempo-integration:latest")
+        script("ghcr.io/tempoxyz/tempo-integration:latest")
             .output()
             .unwrap(),
         "invalid bundle",
     );
     assert!(!root.join("verification").exists());
     failure(
-        run(BUNDLE).output().unwrap(),
+        script(BUNDLE).output().unwrap(),
         "bundle signature verification failed",
     );
     let args = fs::read_to_string(root.join("verification")).unwrap();
@@ -344,18 +462,50 @@ esac"#,
     executable(root, "cosign", "exit 0");
     executable(root, "git", "echo wrong-revision");
     failure(
-        run(BUNDLE).args(["--checkout", "."]).output().unwrap(),
+        script(BUNDLE).args(["--checkout", "."]).output().unwrap(),
         "private checkout does not match pin",
     );
     assert_eq!(
         fs::read_to_string(root.join("calls")).unwrap(),
         "pull\ninspect\n"
     );
+    success(script(BUNDLE).output().unwrap());
+    assert!(!root.join("gas.txt").exists());
     failure(
-        run(BUNDLE).env("SYMLINK_SNAPSHOT", "1").output().unwrap(),
+        script(BUNDLE).env("SCRIPT_EXIT", "1").output().unwrap(),
+        "lane setup failed",
+    );
+    let failed = script(BUNDLE).env("SCRIPT_EXIT", "10").output().unwrap();
+    assert_eq!(failed.status.code(), Some(10));
+    executable(root, "cosign", "exit 1");
+    failure(
+        forge("T999").output().unwrap(),
+        "Forge unavailable for T999",
+    );
+    failure(
+        run("forge", "--bundle", BUNDLE).output().unwrap(),
+        "forge requires --hardfork",
+    );
+    failure(
+        run("script", "--hardfork", "T15").output().unwrap(),
+        "script requires --bundle",
+    );
+    failure(
+        forge("T15").env("TEST_STATUS", "Skipped").output().unwrap(),
+        "no Forge tests passed",
+    );
+    let failed = forge("T15").env("TEST_STATUS", "Failure").output().unwrap();
+    assert_eq!(failed.status.code(), Some(10));
+    failure(
+        forge("T15").env("SYMLINK_SNAPSHOT", "1").output().unwrap(),
         "invalid gas snapshot",
     );
-    let logs = success(run(BUNDLE).output().unwrap());
+    let logs = success(
+        forge("T15")
+            .env("REPORT_PADDING", "8000000")
+            .output()
+            .unwrap(),
+    );
     assert!(logs.ends_with("| # #[error]legacy\n| ::error::protocol\n| ::notice::test\n"));
     assert_eq!(fs::read_to_string(root.join("gas.txt")).unwrap(), "gas\n");
 }

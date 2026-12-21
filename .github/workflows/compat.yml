@@ -1,13 +1,19 @@
 name: Compatibility
+run-name: ${{ inputs.check }} compatibility for ${{ inputs.candidate }}
 on:
   workflow_dispatch:
     inputs:
+      check:
+        description: Independent protocol check
+        type: choice
+        options: [forge, script]
+        default: script
       baseline:
-        description: Signed baseline image by digest
+        description: Baseline hardfork or signed RPC digest
         type: string
         required: true
       candidate:
-        description: Signed candidate image by digest
+        description: Candidate hardfork or signed RPC digest
         type: string
         required: true
       registry:
@@ -15,9 +21,6 @@ on:
         type: string
         required: true
 permissions: {}
-concurrency:
-  group: compat-${{ inputs.candidate }}
-  cancel-in-progress: false
 
 jobs:
   plan:
@@ -40,7 +43,24 @@ jobs:
           git fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$SHA"
           git checkout -q --detach "$SHA"
       - id: registry
-        run: cargo run --locked -- plan >> "$GITHUB_OUTPUT"
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CHECK: ${{ inputs.check }}
+          BASELINE: ${{ inputs.baseline }}
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          args=(--check "$CHECK")
+          if [[ $CHECK == forge ]]; then args+=(--forks "$BASELINE" "$CANDIDATE"); fi
+          cargo run --locked -- plan "${args[@]}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.registry.outputs.lanes != '[]'
+        with:
+          name: harness
+          path: |
+            target/debug/tempo-integration
+            protocols/*/manifest.toml
+          retention-days: 1
+          if-no-files-found: error
   lane:
     needs: plan
     if: needs.plan.outputs.lanes != '[]'
@@ -57,17 +77,29 @@ jobs:
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
-      - name: Fetch pinned public harness
-        run: |
-          git init -q
-          git fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
-          git checkout -q --detach "$GITHUB_SHA"
-      - name: Run protocol
-        uses: ./
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          manifest: protocols/${{ matrix.protocol }}/manifest.toml
-          check: ${{ matrix.check }}
-          bundle: ${{ matrix.lane == 'baseline' && inputs.baseline || inputs.candidate }}
+          name: harness
+      - if: matrix.check == 'script'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+      - name: Run protocol
+        id: protocol
+        env:
+          CHECK: ${{ matrix.check }}
+          PROTOCOL: ${{ matrix.protocol }}
+          TARGET: ${{ inputs[matrix.lane] }}
+        run: |
+          chmod +x target/debug/tempo-integration
+          flag=--bundle
+          if [[ $CHECK == forge ]]; then flag=--hardfork; fi
+          target/debug/tempo-integration run "protocols/$PROTOCOL/manifest.toml" --check "$CHECK" "$flag" "$TARGET" || {
+            [[ $? == 10 ]] || exit 1
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+          }
+      # The release controller distinguishes this step from setup failures.
+      - name: Protocol failed
+        if: steps.protocol.outputs.failed == 'true'
+        run: exit 1
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: matrix.check == 'forge' && contains(fromJSON(needs.plan.outputs.gas), matrix.protocol)
         with:
@@ -97,8 +129,14 @@ jobs:
         env:
           PROTOCOL: ${{ matrix.protocol }}
         run: |
-          diff -u "gas-$PROTOCOL-baseline/gas.txt" "gas-$PROTOCOL-candidate/gas.txt" > gas.diff || test $? = 1
           echo "### $PROTOCOL gas changes" >> "$GITHUB_STEP_SUMMARY"
+          baseline="gas-$PROTOCOL-baseline/gas.txt"
+          candidate="gas-$PROTOCOL-candidate/gas.txt"
+          if [[ ! -s $baseline || ! -s $candidate ]]; then
+            echo "Comparison unavailable. Check both Forge runs." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          diff -u "$baseline" "$candidate" > gas.diff || test $? = 1
           if test -s gas.diff; then
             head -c 100000 gas.diff | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
           else
