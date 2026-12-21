@@ -101,8 +101,7 @@ fn main() -> Result<ExitCode> {
                     baseline != candidate,
                     "Forge comparison requires distinct hardforks"
                 );
-                lane::forge_image(baseline)?;
-                lane::forge_image(candidate)?;
+                lane::forge_image(&[baseline, candidate])?;
             }
             let mut entries = registry(Path::new("."))?;
             entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));

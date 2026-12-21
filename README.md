@@ -50,22 +50,22 @@ lowercase commit SHA. Update `rev` by PR. Never include secrets or private URLs.
 
 ### Shadow replay
 
-Replay recent blocks touching the registered contracts on one network.
-Specify `chain` if you list addresses on both networks.
+Replay recent blocks touching the registered contracts. Replay uses the sole
+registered network or defaults to mainnet when both are listed.
 
 ```toml
 [shadow]
 enabled = true
-chain = "mainnet"
 ```
 
-To select a subset or watch unlabeled contracts, replace `enabled` with
-`contracts = ["0x1111111111111111111111111111111111111111"]` and keep `chain`.
-Watch up to 64 addresses per project. Findings apply to whole blocks.
+For a subset or unlabeled contracts, replace `enabled` with
+`contracts = ["0x1111111111111111111111111111111111111111"]`. Explicit lists
+default to mainnet. Add `chain = "moderato"` to either form for testnet.
+Watch up to 64 addresses on one network. Findings apply to whole blocks.
 
 ### Forge tests and gas snapshots
 
-Compare hardforks using the same [pinned Forge image](src/lane.rs) and fuzz seed.
+Compare hardforks using the same [pinned Forge image](harness/forge.toml) and fuzz seed.
 Forge executes its embedded Tempo revision. Results are always advisory.
 
 ```toml
@@ -163,5 +163,5 @@ untracked files and submodule contents. Private runs never affect releases.
   `main` SHA as `registry`. Supply signed bundle digests as `baseline` and
   `candidate` for `script` (default) or distinct hardfork names for `forge`.
 - For a Forge upgrade, run `docker buildx imagetools inspect ghcr.io/foundry-rs/foundry:<tag>`.
-  Pin the multi-platform index digest in [src/lane.rs](src/lane.rs), verify
-  `tempo-evm` in the release's `Cargo.lock`, and test both hardforks.
+  Verify `tempo-evm` in the release's `Cargo.lock`. Update the index digest and
+  supported forks in [harness/forge.toml](harness/forge.toml), then rebuild and test both forks.

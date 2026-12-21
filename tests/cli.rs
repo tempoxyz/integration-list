@@ -73,6 +73,7 @@ fn forge_matrix() {
 #[test_case("")]
 #[test_case("[shadow]\nenabled=false")]
 #[test_case("[shadow]\nenabled=true")]
+#[test_case("[shadow]\ncontracts=['0xabababababababababababababababababababab']")]
 #[test_case("[shadow]\nchain='moderato'\ncontracts=['0xabababababababababababababababababababab']")]
 fn no_forge_or_script_jobs(shadow: &str) {
     assert_eq!(
@@ -174,7 +175,7 @@ fn label_only_entries_do_not_count_toward_the_job_limit() {
 }
 
 #[test]
-fn claims_are_unique_per_chain_and_replay_needs_one_network() {
+fn claims_are_unique_per_chain() {
     let dir = fixture(&format!("{HEADER}{LABEL}"));
     let conflict = format!("{HEADER}{LABEL}")
         .replace("example", "other")
@@ -191,18 +192,10 @@ fn claims_are_unique_per_chain_and_replay_needs_one_network() {
         write_protocol(&dir, "example", &format!("{HEADER}{registration}"));
         failure(validate(&dir), "duplicate address");
     }
-    let both = format!(
-        "{HEADER}{LABEL}[addresses.moderato]\n'0x{:040x}'='Other'\n[shadow]\nenabled=true\n",
-        1
-    );
-    write_protocol(&dir, "example", &both);
-    failure(validate(&dir), "select a registered shadow chain");
-    write_protocol(&dir, "example", &format!("{both}chain='mainnet'"));
-    assert_eq!(success(validate(&dir)), "Validated 2 protocols\n");
 }
 
 #[test]
-fn replay_limit_applies_only_when_enabled() {
+fn replay_limit_applies_to_the_selected_network() {
     let labels: String = (0..65)
         .map(|i| format!("'0x{i:040x}'='Pool {i}'\n"))
         .collect();
@@ -211,6 +204,11 @@ fn replay_limit_applies_only_when_enabled() {
     assert_eq!(success(validate(&dir)), "Validated 1 protocols\n");
     write_protocol(&dir, "example", &format!("{text}[shadow]\nenabled=true"));
     failure(validate(&dir), "invalid contracts");
+    let both = format!("{text}[addresses.moderato]\n'{ADDRESS}'='Other'\n[shadow]\nenabled=true\n");
+    write_protocol(&dir, "example", &both);
+    failure(validate(&dir), "invalid contracts");
+    write_protocol(&dir, "example", &format!("{both}chain='moderato'"));
+    assert_eq!(success(validate(&dir)), "Validated 1 protocols\n");
 }
 
 #[test]
@@ -261,6 +259,7 @@ fn review_uses_merged_project_owners_and_tier() {
     }
     for paths in [
         ".github/CODEOWNERS".to_owned(),
+        "harness/forge.toml".to_owned(),
         format!("{MANIFEST_PATH}\0src/main.rs\0"),
         format!("{MANIFEST_PATH}\0protocols/other/README.md"),
     ] {

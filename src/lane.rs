@@ -13,8 +13,6 @@ use std::{
 };
 use wait_timeout::ChildExt;
 
-// v1.11.0, Tempo c600587
-const FORGE: &str = "ghcr.io/foundry-rs/foundry@sha256:73cea6c040a2389ba81024b192450226be495638e390d3aa1a943c69b4d94610";
 // The workflow reports only this exit code as a protocol failure.
 const PROTOCOL_FAILURE: u8 = 10;
 const SIGNER: &str =
@@ -75,11 +73,11 @@ impl Run {
                     .hardfork
                     .as_deref()
                     .ok_or_eyre("forge requires --hardfork")?;
-                let image = forge_image(fork)?;
-                pull(image)?;
+                let image = forge_image(&[fork])?;
+                pull(&image)?;
                 let profile = spec.profile.as_deref().unwrap_or("default");
                 let mode = if spec.gas { "snapshot" } else { "test" };
-                configure_lane(image, "forge", fork);
+                configure_lane(&image, "forge", fork);
                 docker.args([&spec.repo, &spec.rev, profile, mode]);
                 (&spec.rev, spec.gas)
             }
@@ -211,13 +209,28 @@ pub(crate) enum Check {
     Script,
 }
 
-/// Return the pinned Forge image only for reviewed hardforks.
-pub(crate) fn forge_image(fork: &str) -> Result<&'static str> {
-    ensure!(
-        matches!(fork, "T14" | "T15"),
-        "Forge unavailable for {fork}"
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ForgeConfig {
+    image: String,
+    hardforks: Vec<String>,
+}
+
+/// Return the pinned image if it supports every requested hardfork.
+pub(crate) fn forge_image(forks: &[&str]) -> Result<String> {
+    let config: ForgeConfig = toml::from_str(include_str!("../harness/forge.toml"))?;
+    ensure_matches!(
+        &config.image,
+        r"ghcr\.io/foundry-rs/foundry@sha256:[0-9a-f]{64}",
+        "Forge image",
     );
-    Ok(FORGE)
+    for &fork in forks {
+        ensure!(
+            config.hardforks.iter().any(|allowed| allowed == fork),
+            "Forge unavailable for {fork}"
+        );
+    }
+    Ok(config.image)
 }
 
 fn pull(image: &str) -> Result<()> {

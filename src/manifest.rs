@@ -93,7 +93,7 @@ impl Manifest {
                 let labels = match chain {
                     Some(chain) => networks.get(chain),
                     None if networks.len() == 1 => networks.values().next(),
-                    None => None,
+                    None => networks.get(&Chain::default()),
                 }
                 .ok_or_eyre("select a registered shadow chain")?;
                 ensure!(labels.len() <= MAX_SHADOW_CONTRACTS, "invalid contracts");
@@ -168,9 +168,10 @@ pub(crate) enum Tier {
 }
 
 /// Network shared by explorer labels and shadow replay.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Chain {
+    #[default]
     Mainnet,
     Moderato,
 }
@@ -183,6 +184,7 @@ enum Shadow {
         chain: Option<Chain>,
     },
     Explicit {
+        #[serde(default)]
         chain: Chain,
         contracts: Vec<String>,
     },
