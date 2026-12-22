@@ -198,9 +198,9 @@ untracked files and submodule contents. Private runs never affect releases.
   Never base release decisions on protocol logs or artifacts.
 - To enforce fresh code owner approval and up-to-date validation, import the
   [branch ruleset](.github/rulesets/registry.json) in GitHub repository settings.
-- Run `cargo test --locked` for harness changes. Dispatch checks with the current
-  `main` SHA as `registry`. Supply signed bundle digests as `baseline` and
-  `candidate` for `script` (default) or distinct hardfork names for `forge`.
+- Run `cargo test --locked` for harness changes. Dispatch checks on `main` with a full
+  SHA from its first-parent history as `registry`. Supply signed bundle digests
+  as `baseline` and `candidate` for `script` (default) or distinct hardfork names for `forge`.
   Set `compat=true` only for a PR candidate. The baseline must be a release.
 - For a Forge upgrade, run `docker buildx imagetools inspect ghcr.io/foundry-rs/foundry:<tag>`.
   Verify `tempo-evm` in the release's `Cargo.lock`. Update the index digest and

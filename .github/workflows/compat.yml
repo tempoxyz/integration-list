@@ -1,5 +1,5 @@
 name: Compatibility
-run-name: ${{ inputs.check }} compatibility for ${{ inputs.candidate }}
+run-name: Registry ${{ inputs.registry }} · ${{ inputs.check }} compatibility for ${{ inputs.candidate }}
 on:
   workflow_dispatch:
     inputs:
@@ -21,7 +21,7 @@ on:
         type: boolean
         default: false
       registry:
-        description: Expected registry commit
+        description: Full registry commit SHA from main
         type: string
         required: true
 permissions: {}
@@ -38,9 +38,11 @@ jobs:
         env:
           SHA: ${{ inputs.registry }}
         run: |
-          test "$SHA" = "$GITHUB_SHA"
+          [[ $GITHUB_REF == refs/heads/main && $SHA =~ ^[0-9a-f]{40}$ ]] || exit 1
           git init -q
-          git fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$SHA"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --filter=tree:0 origin "$GITHUB_SHA"
+          git rev-list --first-parent "$GITHUB_SHA" | grep -Fx "$SHA"
           git checkout -q --detach "$SHA"
       - id: registry
         env:
