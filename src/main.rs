@@ -1,4 +1,3 @@
-mod checks;
 mod lane;
 mod manifest;
 
@@ -25,23 +24,12 @@ enum Cli {
     Validate {
         #[arg(default_value = ".")]
         root: PathBuf,
-        /// Print source checks using read-only network requests.
-        #[arg(long)]
-        online: bool,
     },
     /// Check a non-member PR against this checkout using git diff --name-only -z on stdin.
     Review {
         proposed: PathBuf,
         #[arg(long)]
         author: String,
-        /// Also print the author's identity and source checks.
-        #[arg(long)]
-        online: bool,
-    },
-    /// Write registry.json with the explorer listing of every protocol.
-    Publish {
-        #[arg(long, default_value = "dist")]
-        out: PathBuf,
     },
     /// Emit the GitHub Actions matrix and gas snapshot list.
     Plan {
@@ -64,19 +52,8 @@ struct Lane<'a> {
 
 fn main() -> Result<ExitCode> {
     match Cli::parse() {
-        Cli::Validate { root, online } => {
-            let entries = registry(&root)?;
-            if online {
-                checks::summarize(&entries, None)?;
-            }
-            println!("Validated {} protocols", entries.len());
-        }
-        Cli::Publish { out } => checks::publish(&registry(Path::new("."))?, &out)?,
-        Cli::Review {
-            proposed,
-            author,
-            online,
-        } => {
+        Cli::Validate { root } => println!("Validated {} protocols", registry(&root)?.len()),
+        Cli::Review { proposed, author } => {
             let proposed = registry(&proposed)?;
             let changed = io::read_to_string(io::stdin())?;
             let base = registry(Path::new("."))?;
@@ -113,10 +90,6 @@ fn main() -> Result<ExitCode> {
                     .any(|owner| owner.eq_ignore_ascii_case(&author))),
                 "author does not own this entry"
             );
-            if online {
-                let login = author.trim_start_matches('@');
-                checks::summarize([proposed], Some(login))?;
-            }
         }
         Cli::Plan { check, forks } => {
             if let [baseline, candidate] = forks.as_slice() {

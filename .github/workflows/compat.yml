@@ -1,5 +1,5 @@
 name: Compatibility
-run-name: ${{ inputs.check }} compatibility for ${{ inputs.candidate }}
+run-name: Registry ${{ inputs.registry }} · ${{ inputs.check }} compatibility for ${{ inputs.candidate }}
 on:
   workflow_dispatch:
     inputs:
@@ -21,7 +21,7 @@ on:
         type: boolean
         default: false
       registry:
-        description: Expected registry commit
+        description: Full registry commit SHA from main
         type: string
         required: true
 permissions: {}
@@ -41,14 +41,18 @@ jobs:
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+      - uses: tempoxyz/gh-actions/actions/setup-rust-build@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
       - name: Fetch pinned public registry
         env:
           SHA: ${{ inputs.registry }}
         run: |
-          test "$SHA" = "$GITHUB_SHA"
+          [[ $GITHUB_REF == refs/heads/main && $SHA =~ ^[0-9a-f]{40}$ ]] || exit 1
           git init -q
-          git fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$SHA"
-          git checkout -q --detach "$SHA"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --filter=tree:0 origin "$GITHUB_SHA"
+          git rev-list --first-parent "$GITHUB_SHA" | grep -Fx "$SHA"
+          git checkout -q --detach "$GITHUB_SHA"
+          git restore --source="$SHA" -- protocols/
       - id: registry
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
@@ -59,7 +63,7 @@ jobs:
           args=(--check "$CHECK")
           if [[ $CHECK == forge ]]; then args+=(--forks "$BASELINE" "$CANDIDATE"); fi
           cargo run --locked -- plan "${args[@]}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: steps.registry.outputs.lanes != '[]'
         with:
           name: harness
@@ -81,11 +85,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: harness
       - if: matrix.check == 'script'
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Run protocol
         id: protocol
         env:
@@ -106,7 +110,7 @@ jobs:
       - name: Protocol failed
         if: steps.protocol.outputs.failed == 'true'
         run: exit 1
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: matrix.check == 'forge' && contains(fromJSON(needs.plan.outputs.gas), matrix.protocol)
         with:
           name: gas-${{ matrix.protocol }}-${{ matrix.lane }}
@@ -128,7 +132,7 @@ jobs:
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: gas-${{ matrix.protocol }}-*
       - name: Report gas changes

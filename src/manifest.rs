@@ -1,5 +1,5 @@
 use eyre::{OptionExt, Result, ensure};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
@@ -10,25 +10,14 @@ const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
 const MAX_OWNERS: usize = 8;
 const MAX_SHADOW_CONTRACTS: usize = 64;
 
-/// Whether the whole value matches, including for fields passed to external commands.
-macro_rules! full_match {
-    ($value:expr, $pattern:literal) => {{
+/// Require a full match, including for fields passed to external commands.
+macro_rules! ensure_matches {
+    ($value:expr, $pattern:literal, $field:literal $(,)?) => {{
         static PATTERN: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
             regex_lite::Regex::new(concat!("^", $pattern, "$")).expect("valid field pattern")
         });
-        PATTERN.is_match($value)
+        eyre::ensure!(PATTERN.is_match($value), concat!("invalid ", $field));
     }};
-}
-pub(crate) use full_match;
-
-/// Require a full match.
-macro_rules! ensure_matches {
-    ($value:expr, $pattern:literal, $field:literal $(,)?) => {
-        eyre::ensure!(
-            $crate::manifest::full_match!($value, $pattern),
-            concat!("invalid ", $field)
-        )
-    };
 }
 pub(crate) use ensure_matches;
 
@@ -45,12 +34,8 @@ pub(crate) struct Manifest {
     owners: Vec<String>,
     /// Opt in to the protocol's preconfigured Slack route.
     contact: Option<String>,
-    /// Project title for the explorer, defaulting to the name.
-    pub display_name: Option<String>,
-    /// Repository and commit every listed contract was built from.
-    pub source: Option<Source>,
     /// Explorer labels by network, independent of replay.
-    pub addresses: Option<BTreeMap<Chain, BTreeMap<String, String>>>,
+    addresses: Option<BTreeMap<Chain, BTreeMap<String, String>>>,
     /// Replay registered addresses or an explicit contract list on one chain.
     shadow: Option<Shadow>,
     /// Optional public Foundry check.
@@ -67,7 +52,7 @@ impl Manifest {
             metadata.is_file() && metadata.len() <= MAX_MANIFEST_BYTES,
             "invalid manifest file"
         );
-        let entry: Self = toml::from_str(&fs::read_to_string(path)?)?;
+        let mut entry: Self = toml::from_str(&fs::read_to_string(path)?)?;
         let directory = path.parent().and_then(Path::file_name);
         ensure!(
             directory == Some(entry.name.as_ref()),
@@ -98,11 +83,7 @@ impl Manifest {
             entry.tier != Tier::Blocking || entry.has_release_checks(),
             "blocking requires script or shadow"
         );
-        if let Some(name) = &entry.display_name {
-            check_label(name).map_err(|_| eyre::eyre!("invalid display_name"))?;
-        }
-        let empty = BTreeMap::new();
-        let networks = entry.addresses.as_ref().unwrap_or(&empty);
+        let networks = entry.addresses.take().unwrap_or_default();
         match &entry.shadow {
             None => {}
             Some(Shadow::Registered { enabled, chain }) if !enabled => {
@@ -128,18 +109,16 @@ impl Manifest {
                 }
             }
         }
-        for (&chain, labels) in networks {
+        for (chain, labels) in networks {
             ensure!(!labels.is_empty(), "empty address list");
             for (address, label) in labels {
                 ensure!(
-                    claims.insert((chain, address_key(address)?)),
+                    claims.insert((chain, address_key(&address)?)),
                     "duplicate address on {chain:?}: {address}"
                 );
-                check_label(label)?;
+                ensure_matches!(&label, "[A-Za-z0-9][A-Za-z0-9 ._()&/+'-]{0,63}", "label");
+                ensure!(label.trim() == label, "invalid label");
             }
-        }
-        if let Some(source) = &entry.source {
-            check_source(&source.repo, &source.rev)?;
         }
         if let Some(forge) = &entry.forge {
             check_source(&forge.repo, &forge.rev)?;
@@ -196,22 +175,12 @@ pub(crate) enum Tier {
 }
 
 /// Network shared by explorer labels and shadow replay.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Chain {
     #[default]
     Mainnet,
     Moderato,
-}
-
-/// Public repository and commit that a deployed contract was built from.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Source {
-    pub repo: String,
-    pub rev: String,
 }
 
 #[derive(Deserialize)]
@@ -256,12 +225,6 @@ pub(crate) struct Script {
     pub rev: String,
     /// Shell command executed only inside the container.
     pub command: String,
-}
-
-fn check_label(label: &str) -> Result<()> {
-    ensure_matches!(label, "[A-Za-z0-9][A-Za-z0-9 ._()&/+'-]{0,63}", "label");
-    ensure!(label.trim() == label, "invalid label");
-    Ok(())
 }
 
 fn check_source(repo: &str, rev: &str) -> Result<()> {

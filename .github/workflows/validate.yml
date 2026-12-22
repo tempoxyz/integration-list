@@ -1,6 +1,6 @@
 name: Registry review
 # Runs main's workflow and CLI for every PR. The proposed tree is only read as data.
-on: pull_request_target
+on: pull_request_target # zizmor: ignore[dangerous-triggers]
 permissions: {}
 concurrency:
   group: registry-${{ github.event.pull_request.number }}
@@ -20,13 +20,14 @@ jobs:
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+      - uses: tempoxyz/gh-actions/actions/setup-rust-build@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
       # Fork PRs get the outside review, so code changes always come from branches the harness tests.
       - name: Check Tempo membership
         if: github.repository_owner == 'tempoxyz' && github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
           AUTHOR_ID: ${{ github.event.pull_request.user.id }}
-        run: |
+        run: | # zizmor: ignore[github-env] TEMPO_MEMBER is a jq boolean, never PR input.
           set -euo pipefail
           # Private members can appear as NONE in PR events. Tempo grants all members write access.
           collaborators="repos/$GITHUB_REPOSITORY/collaborators"
@@ -39,8 +40,6 @@ jobs:
       - name: Validate the proposed tree using base policy
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          # Read-only listing checks. The CLI sends it only to the GitHub API.
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git init -q
@@ -52,8 +51,8 @@ jobs:
           git worktree add -q --detach --no-checkout proposed
           git -C proposed read-tree --reset -u "$tree"
           if [[ $TEMPO_MEMBER == true ]]; then
-            cargo run --locked -- validate proposed --online
+            cargo run --locked -- validate proposed
           else
             git diff --no-renames --name-only -z "$GITHUB_SHA" "$tree" |
-              cargo run --locked -- review proposed --author "@$PR_AUTHOR" --online
+              cargo run --locked -- review proposed --author "@$PR_AUTHOR"
           fi

@@ -1,0 +1,17 @@
+name: Scan GitHub Actions
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions: {}
+jobs:
+  scan:
+    name: Scan GitHub Actions
+    uses: tempoxyz/gh-actions/.github/workflows/scan-github-actions.yml@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    with:
+      # compat.yml's lane job runs protocol code without an OIDC token, so it has no Secure runner step.
+      secure-runner-fail-on-violation: false
