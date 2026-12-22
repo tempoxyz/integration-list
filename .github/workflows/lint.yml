@@ -1,0 +1,22 @@
+name: Lint
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions: {}
+concurrency:
+  group: lint-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+jobs:
+  rust:
+    # Fork PRs may change only manifests and READMEs, which the registry review checks.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: tempoxyz/gh-actions/.github/workflows/rust-lint.yml@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      clippy-runner: ubuntu-24.04
+      fmt-runner: ubuntu-24.04
+      typos-runner: ubuntu-24.04
+      deny-runner: ubuntu-24.04
