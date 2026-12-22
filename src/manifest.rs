@@ -48,7 +48,6 @@ pub(crate) struct Manifest {
     contact: Option<String>,
     /// Project title for the explorer, defaulting to the name.
     pub display_name: Option<String>,
-    pub category: Option<Category>,
     /// GitHub organizations or users that own the project.
     #[serde(default)]
     pub github: Vec<String>,
@@ -259,21 +258,6 @@ pub(crate) enum Chain {
     #[default]
     Mainnet,
     Moderato,
-}
-
-/// Explorer category.
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Category {
-    Lending,
-    Dex,
-    Bridge,
-    Payments,
-    Stablecoin,
-    Oracle,
-    Infrastructure,
-    #[default]
-    Other,
 }
 
 /// Public repository and commit that a deployed contract was built from.

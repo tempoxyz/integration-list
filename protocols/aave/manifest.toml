@@ -2,7 +2,6 @@ name = "aave"
 owners = []
 tier = "advisory"
 display_name = "Aave V4"
-category = "lending"
 github = ["aave"]
 source = { repo = "https://github.com/aave/aave-v4", rev = "0e4c59a9999b45b711eacbb73a71967195d23e2e" }
 

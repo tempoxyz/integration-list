@@ -48,7 +48,6 @@ Add optional metadata for the project page and source links.
 
 ```toml
 display_name = "Example Protocol"
-category = "lending"
 github = ["example"]
 source = { repo = "https://github.com/example/protocol", rev = "0123456789abcdef0123456789abcdef01234567" }
 
@@ -57,7 +56,6 @@ source = { repo = "https://github.com/example/protocol", rev = "0123456789abcdef
 ```
 
 - **Display name** follows the label rules and defaults to the project name.
-- **Category** is `lending`, `dex`, `bridge`, `payments`, `stablecoin`, `oracle`, `infrastructure` or `other` (default).
 - **GitHub** lists up to four lowercase organization or user logins that own the project.
 - **Source** applies to every address. A `[sources.<network>]` entry overrides it for one
   registered address. Each repository must belong to a `github` account.
@@ -93,7 +91,6 @@ stays published. Optional fields are omitted and addresses are lowercase.
   "projects": {
     "example": {
       "display_name": "Example Protocol",
-      "category": "lending",
       "website": "https://example.com",
       "github": ["example"],
       "identity": "verified",

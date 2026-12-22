@@ -2,7 +2,7 @@
 
 use crate::{
     lane::{run, run_capture},
-    manifest::{Category, Chain, Manifest, Source, ensure_matches, full_match},
+    manifest::{Chain, Manifest, Source, ensure_matches, full_match},
 };
 use eyre::Result;
 use serde::{Deserialize, Serialize};
@@ -49,7 +49,6 @@ struct Registry<'a> {
 #[derive(Serialize)]
 struct Project<'a> {
     display_name: &'a str,
-    category: Category,
     #[serde(skip_serializing_if = "Option::is_none")]
     website: Option<String>,
     github: &'a [String],
@@ -192,7 +191,6 @@ impl Checks {
         }
         Project {
             display_name: entry.display_name.as_deref().unwrap_or(&entry.name),
-            category: entry.category.unwrap_or_default(),
             website,
             github: &entry.github,
             identity,

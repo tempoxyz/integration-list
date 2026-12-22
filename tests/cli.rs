@@ -15,7 +15,7 @@ const ADDRESS: &str = "0xABababababababababababababababababababab";
 const LABEL: &str = "[addresses.mainnet]\n'0xABababababababababababababababababababab'='Pool'\n";
 const BUNDLE: &str = "ghcr.io/tempoxyz/tempo-integration@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const MANIFEST_PATH: &str = "protocols/example/manifest.toml";
-const LISTING: &str = "display_name='Example Pool'\ncategory='lending'\ngithub=['example']\nsource={repo='https://github.com/example/protocol',rev='8123456789abcdef0123456789abcdef01234567'}\n";
+const LISTING: &str = "display_name='Example Pool'\ngithub=['example']\nsource={repo='https://github.com/example/protocol',rev='8123456789abcdef0123456789abcdef01234567'}\n";
 const OVERRIDE: &str = "[sources.mainnet]\n'0xabababababababababababababababababababab'={repo='https://github.com/example/oracle',rev='0123456789abcdef0123456789abcdef01234567'}\n";
 
 fn forge() -> String {
@@ -146,7 +146,6 @@ fn accepts_listing_metadata() {
 }
 
 #[test_case("Example Pool", "Pool ", "invalid display_name")]
-#[test_case("lending", "defi", "unknown variant")]
 #[test_case("['example']", "['Example']", "invalid github")]
 #[test_case("['example']", "['a','b','c','d','e']", "invalid github")]
 #[test_case(
@@ -155,7 +154,11 @@ fn accepts_listing_metadata() {
     "source repo must belong to a github account"
 )]
 #[test_case("protocol'", "protocol',status='matched'", "unknown field")]
-#[test_case("category", "website='https://example.com'\ncategory", "unknown field")]
+#[test_case(
+    "display_name",
+    "website='https://example.com'\ndisplay_name",
+    "unknown field"
+)]
 #[test_case("'0xabab", "'0xcdab", "source for unlisted address")]
 fn rejects_invalid_listing(from: &str, to: &str, expected: &str) {
     failure(validate(&fixture(&listing().replace(from, to))), expected);
