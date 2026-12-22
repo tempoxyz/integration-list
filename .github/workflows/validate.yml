@@ -39,6 +39,8 @@ jobs:
       - name: Validate the proposed tree using base policy
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Read-only listing checks. The CLI sends it only to the GitHub API.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git init -q
@@ -50,8 +52,8 @@ jobs:
           git worktree add -q --detach --no-checkout proposed
           git -C proposed read-tree --reset -u "$tree"
           if [[ $TEMPO_MEMBER == true ]]; then
-            cargo run --locked -- validate proposed
+            cargo run --locked -- validate proposed --online
           else
             git diff --no-renames --name-only -z "$GITHUB_SHA" "$tree" |
-              cargo run --locked -- review proposed --author "@$PR_AUTHOR"
+              cargo run --locked -- review proposed --author "@$PR_AUTHOR" --online
           fi

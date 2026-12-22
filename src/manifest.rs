@@ -1,5 +1,5 @@
 use eyre::{OptionExt, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
@@ -8,16 +8,28 @@ use std::{
 
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
 const MAX_OWNERS: usize = 8;
+const MAX_GITHUB: usize = 4;
 const MAX_SHADOW_CONTRACTS: usize = 64;
 
-/// Require a full match, including for fields passed to external commands.
-macro_rules! ensure_matches {
-    ($value:expr, $pattern:literal, $field:literal $(,)?) => {{
+/// Whether the whole value matches, including for fields passed to external commands.
+macro_rules! full_match {
+    ($value:expr, $pattern:literal) => {{
         static PATTERN: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
             regex_lite::Regex::new(concat!("^", $pattern, "$")).expect("valid field pattern")
         });
-        eyre::ensure!(PATTERN.is_match($value), concat!("invalid ", $field));
+        PATTERN.is_match($value)
     }};
+}
+pub(crate) use full_match;
+
+/// Require a full match.
+macro_rules! ensure_matches {
+    ($value:expr, $pattern:literal, $field:literal $(,)?) => {
+        eyre::ensure!(
+            $crate::manifest::full_match!($value, $pattern),
+            concat!("invalid ", $field)
+        )
+    };
 }
 pub(crate) use ensure_matches;
 
@@ -34,8 +46,19 @@ pub(crate) struct Manifest {
     owners: Vec<String>,
     /// Opt in to the protocol's preconfigured Slack route.
     contact: Option<String>,
+    /// Project title for the explorer, defaulting to the name.
+    pub display_name: Option<String>,
+    pub category: Option<Category>,
+    /// GitHub organizations or users that own the project.
+    #[serde(default)]
+    pub github: Vec<String>,
+    /// Source repository for every address unless overridden in `sources`.
+    pub source: Option<Source>,
+    /// Per-address source overrides by network.
+    #[serde(default)]
+    sources: BTreeMap<Chain, BTreeMap<String, Source>>,
     /// Explorer labels by network, independent of replay.
-    addresses: Option<BTreeMap<Chain, BTreeMap<String, String>>>,
+    pub addresses: Option<BTreeMap<Chain, BTreeMap<String, String>>>,
     /// Replay registered addresses or an explicit contract list on one chain.
     shadow: Option<Shadow>,
     /// Optional public Foundry check.
@@ -52,7 +75,7 @@ impl Manifest {
             metadata.is_file() && metadata.len() <= MAX_MANIFEST_BYTES,
             "invalid manifest file"
         );
-        let mut entry: Self = toml::from_str(&fs::read_to_string(path)?)?;
+        let entry: Self = toml::from_str(&fs::read_to_string(path)?)?;
         let directory = path.parent().and_then(Path::file_name);
         ensure!(
             directory == Some(entry.name.as_ref()),
@@ -83,7 +106,15 @@ impl Manifest {
             entry.tier != Tier::Blocking || entry.has_release_checks(),
             "blocking requires script or shadow"
         );
-        let networks = entry.addresses.take().unwrap_or_default();
+        if let Some(name) = &entry.display_name {
+            check_label(name).map_err(|_| eyre::eyre!("invalid display_name"))?;
+        }
+        ensure!(entry.github.len() <= MAX_GITHUB, "invalid github");
+        for login in &entry.github {
+            ensure_matches!(login, "[a-z0-9][a-z0-9-]{0,38}", "github");
+        }
+        let empty = BTreeMap::new();
+        let networks = entry.addresses.as_ref().unwrap_or(&empty);
         match &entry.shadow {
             None => {}
             Some(Shadow::Registered { enabled, chain }) if !enabled => {
@@ -109,16 +140,39 @@ impl Manifest {
                 }
             }
         }
-        for (chain, labels) in networks {
+        for (&chain, labels) in networks {
             ensure!(!labels.is_empty(), "empty address list");
             for (address, label) in labels {
                 ensure!(
-                    claims.insert((chain, address_key(&address)?)),
+                    claims.insert((chain, address_key(address)?)),
                     "duplicate address on {chain:?}: {address}"
                 );
-                ensure_matches!(&label, "[A-Za-z0-9][A-Za-z0-9 ._()&/+'-]{0,63}", "label");
-                ensure!(label.trim() == label, "invalid label");
+                check_label(label)?;
             }
+        }
+        for (chain, overrides) in &entry.sources {
+            let mut seen = HashSet::with_capacity(overrides.len());
+            for address in overrides.keys() {
+                ensure!(seen.insert(address_key(address)?), "duplicate address");
+                ensure!(
+                    networks.get(chain).is_some_and(|labels| labels
+                        .keys()
+                        .any(|a| a.eq_ignore_ascii_case(address))),
+                    "source for unlisted address on {chain:?}: {address}"
+                );
+            }
+        }
+        let claimed = entry.source.iter();
+        for source in claimed.chain(entry.sources.values().flat_map(BTreeMap::values)) {
+            check_source(&source.repo, &source.rev)?;
+            let owner = source.repo.split('/').nth(3).unwrap_or_default();
+            ensure!(
+                entry
+                    .github
+                    .iter()
+                    .any(|login| login.eq_ignore_ascii_case(owner)),
+                "source repo must belong to a github account"
+            );
         }
         if let Some(forge) = &entry.forge {
             check_source(&forge.repo, &forge.rev)?;
@@ -149,6 +203,28 @@ impl Manifest {
             .filter(|owner| !owner.contains('/'))
     }
 
+    /// Source claim for one registered address.
+    pub fn source_for(&self, chain: Chain, address: &str) -> Option<&Source> {
+        self.sources
+            .get(&chain)
+            .and_then(|overrides| {
+                overrides
+                    .iter()
+                    .find_map(|(a, source)| a.eq_ignore_ascii_case(address).then_some(source))
+            })
+            .or(self.source.as_ref())
+    }
+
+    /// Every GitHub repository URL the manifest links.
+    pub fn repos(&self) -> impl Iterator<Item = &str> {
+        let sources = self.source.iter();
+        sources
+            .chain(self.sources.values().flat_map(BTreeMap::values))
+            .map(|source| source.repo.as_str())
+            .chain(self.forge.iter().map(|forge| forge.repo.as_str()))
+            .chain(self.script.iter().map(|script| script.repo.as_str()))
+    }
+
     /// Whether this protocol counts toward the limit on entries with checks.
     pub fn has_checks(&self) -> bool {
         self.forge.is_some() || self.has_release_checks()
@@ -175,12 +251,37 @@ pub(crate) enum Tier {
 }
 
 /// Network shared by explorer labels and shadow replay.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Chain {
     #[default]
     Mainnet,
     Moderato,
+}
+
+/// Explorer category.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Category {
+    Lending,
+    Dex,
+    Bridge,
+    Payments,
+    Stablecoin,
+    Oracle,
+    Infrastructure,
+    #[default]
+    Other,
+}
+
+/// Public repository and commit that a deployed contract was built from.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Source {
+    pub repo: String,
+    pub rev: String,
 }
 
 #[derive(Deserialize)]
@@ -225,6 +326,12 @@ pub(crate) struct Script {
     pub rev: String,
     /// Shell command executed only inside the container.
     pub command: String,
+}
+
+fn check_label(label: &str) -> Result<()> {
+    ensure_matches!(label, "[A-Za-z0-9][A-Za-z0-9 ._()&/+'-]{0,63}", "label");
+    ensure!(label.trim() == label, "invalid label");
+    Ok(())
 }
 
 fn check_source(repo: &str, rev: &str) -> Result<()> {
