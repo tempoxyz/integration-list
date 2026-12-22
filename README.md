@@ -101,18 +101,9 @@ invalidate the run. A node crash during the script fails the check.
 
 ### Results and release policy
 
-| Result | Meaning |
-| --- | --- |
-| Compatible | Both runs passed, or replay found no regression with sufficient coverage. |
-| Broken | The baseline failed. Investigate it before comparing revisions. |
-| Breaking | Only the candidate failed, or replay found a regression. |
-| Inconclusive | Replay had insufficient coverage, such as no matching blocks. |
-| Invalid run | Setup failed or evidence was missing. Fix the cause and retry. |
-
-Checks start as advisory. Only scripts and shadow replay can hold a release,
-after 30 consecutive compatible nights, Tempo approval and `tier = "blocking"`.
-Three consecutive broken baseline nights revoke approval. Setup failures never
-count toward demotion. Network-wide replay remains independent.
+Checks stay advisory until Tempo approves a script or shadow replay as blocking,
+and repeated baseline failures revoke that approval. The [integration spec](https://github.com/tempoxyz/workflows/blob/main/specs/integration.md)
+defines each result, qualification and demotion.
 
 ## Run locally
 
