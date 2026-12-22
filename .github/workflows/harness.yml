@@ -1,0 +1,28 @@
+name: Harness
+on: pull_request
+permissions: {}
+concurrency:
+  group: harness-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+env:
+  # Allow Aegis to finish its 90-second Socket lookup before Cargo times out.
+  CARGO_HTTP_TIMEOUT: "180"
+jobs:
+  harness:
+    # Outside PRs may change only manifests and READMEs, which the registry review checks.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+      - name: Validate the registry and test the harness
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          cargo run --locked -- validate
+          cargo test --locked

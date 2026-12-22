@@ -166,11 +166,11 @@ These scripts also need [Foundry](https://getfoundry.sh)'s `cast`.
    Add setup calls for missing prerequisites, such as approvals or halted markets.
 3. `replay_flow <block> <jq condition> <calls…>` takes calls built by `synthetic_call <from> <to> <signature> <args…>`.
 
-`replay_flow` runs the flow on mainnet at the pinned block and requires every call to
-succeed and the condition to hold. Choose a condition that proves the state changed.
+`replay_flow` runs the flow on mainnet one second after the pinned block and requires every
+call to succeed and the condition to hold. Choose a condition that proves the state changed.
 It then seeds local nodes with every account and slot the flow reads. Each fork must
-reproduce the mainnet outcomes, and the fork active on mainnet must also reproduce its
-gas. Set `FORKS` to choose the other forks. [Aave's supply](tests/aave/supply.sh) is the reference case.
+reproduce the mainnet outcomes, and the fork active on mainnet at that time must also
+reproduce its gas. Set `FORKS` to choose the other forks. [Aave's supply](tests/aave/supply.sh) is the reference case.
 
 ## Private CI
 
@@ -188,8 +188,8 @@ Check out your manifest on a disposable GitHub-hosted Ubuntu runner. Pin the
 For scripts, use `check: script` and replace `hardfork` with `bundle`.
 Set `compat: true` for a PR bundle. The default requires a release bundle.
 For private source, point `checkout` (CLI `--checkout`) at a local repository
-whose HEAD matches `rev`. Vendor dependencies in that commit. Git archives exclude
-untracked files and submodule contents. Private runs never affect releases.
+whose HEAD matches `rev`, with submodules initialized. The run exports tracked files and
+submodules at their recorded commits, not untracked files. Private runs never affect releases.
 
 ## Maintainers
 
