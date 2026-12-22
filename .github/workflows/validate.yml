@@ -1,6 +1,6 @@
 name: Registry review
-# Runs main's workflow and CLI for every PR. The proposed tree is only read as data.
-on: pull_request_target
+# Builds the base branch's CLI and reads the proposed tree only as data. Code owners review workflow changes.
+on: pull_request
 permissions: {}
 concurrency:
   group: registry-${{ github.event.pull_request.number }}
@@ -38,6 +38,7 @@ jobs:
           fi
       - name: Validate the proposed tree using base policy
         env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           # Read-only listing checks. The CLI sends it only to the GitHub API.
           GH_TOKEN: ${{ github.token }}
@@ -45,15 +46,15 @@ jobs:
           set -euo pipefail
           git init -q
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
-          git fetch -q --no-tags origin "$GITHUB_SHA" "$HEAD_SHA"
-          git checkout -q --detach "$GITHUB_SHA"
+          git fetch -q --no-tags origin "$BASE_SHA" "$HEAD_SHA"
+          git checkout -q --detach "$BASE_SHA"
           # Check the PR merged into main without checking out a proposed commit.
-          tree=$(git merge-tree --write-tree "$GITHUB_SHA" "$HEAD_SHA")
+          tree=$(git merge-tree --write-tree "$BASE_SHA" "$HEAD_SHA")
           git worktree add -q --detach --no-checkout proposed
           git -C proposed read-tree --reset -u "$tree"
           if [[ $TEMPO_MEMBER == true ]]; then
             cargo run --locked -- validate proposed --online
           else
-            git diff --no-renames --name-only -z "$GITHUB_SHA" "$tree" |
+            git diff --no-renames --name-only -z "$BASE_SHA" "$tree" |
               cargo run --locked -- review proposed --author "@$PR_AUTHOR" --online
           fi
