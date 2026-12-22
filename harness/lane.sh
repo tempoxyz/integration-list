@@ -6,8 +6,9 @@ check=$1 fork=$2 repo=$3 rev=$4
 export GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0
 git init -q protocol
 cd protocol
-if [[ -f /results/source.tar ]]; then
-  tar xf /results/source.tar
+if [[ -d /results/source ]]; then
+  # Archives cover disjoint paths, so their order does not matter.
+  for archive in /results/source/*; do tar xf "$archive"; done
 else
   git remote add origin "$repo"
   git fetch --depth=1 origin "$rev"

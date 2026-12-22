@@ -1,17 +1,25 @@
 name: Registry review
-on: pull_request
+# Runs main's workflow and CLI for every PR. The proposed tree is only read as data.
+on: pull_request_target
 permissions: {}
 concurrency:
   group: registry-${{ github.event.pull_request.number }}
   cancel-in-progress: true
+env:
+  # Allow Aegis to finish its 90-second Socket lookup before Cargo times out.
+  CARGO_HTTP_TIMEOUT: "180"
 jobs:
   validate:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      id-token: write
     env:
       TEMPO_MEMBER: "false"
       PR_AUTHOR: ${{ github.event.pull_request.user.login }}
     steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
       - name: Check Tempo membership
         if: github.repository_owner == 'tempoxyz'
         env:
@@ -27,26 +35,22 @@ jobs:
               jq --argjson author "$AUTHOR_ID" 'all(.[][]; .id != $author)')
             echo "TEMPO_MEMBER=$member" >> "$GITHUB_ENV"
           fi
-      - name: Validate the registry and test the harness
+      - name: Validate the proposed tree using base policy
         env:
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           git init -q
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
-          git fetch --depth 1 origin "$BASE"
-          git checkout -q --detach "$BASE"
-          git fetch --depth 1 origin "$GITHUB_SHA"
-          git worktree add --detach proposed FETCH_HEAD
-          if [[ $TEMPO_MEMBER == true && $HEAD_REPO == "$GITHUB_REPOSITORY" ]]; then
-            if [[ -f Cargo.toml ]]; then cargo run --locked -- validate proposed; fi
-            cd proposed
-            cargo run --locked -- validate
-          elif [[ $TEMPO_MEMBER == true ]]; then
+          git fetch -q --no-tags origin "$GITHUB_SHA" "$HEAD_SHA"
+          git checkout -q --detach "$GITHUB_SHA"
+          # Check the PR merged into main without checking out a proposed commit.
+          tree=$(git merge-tree --write-tree "$GITHUB_SHA" "$HEAD_SHA")
+          git worktree add -q --detach --no-checkout proposed
+          git -C proposed read-tree --reset -u "$tree"
+          if [[ $TEMPO_MEMBER == true ]]; then
             cargo run --locked -- validate proposed
           else
-            git diff --no-renames --name-only -z HEAD "$GITHUB_SHA" |
+            git diff --no-renames --name-only -z "$GITHUB_SHA" "$tree" |
               cargo run --locked -- review proposed --author "@$PR_AUTHOR"
           fi
-          cargo test --locked

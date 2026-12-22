@@ -90,14 +90,16 @@ synthetic_call() {
 
 # Replay synthetic_call outputs on Tempo mainnet at block $1, then on local nodes seeded with the
 # state the flow reads. $2 is a jq condition on the mainnet outcomes. Every call must succeed and
-# every fork must reproduce the mainnet outcomes. The fork active on mainnet must also reproduce
-# its gas, otherwise state is missing. FORKS lists the other forks, T16 and T17 by default.
+# every fork must reproduce the mainnet outcomes. The fork active on mainnet at that block must also
+# reproduce its gas, otherwise state is missing. FORKS lists the other forks, T16 and T17 by default.
 replay_flow() (
   tempo=https://rpc.tempo.xyz
   block=$(printf '0x%x' "$1")
   condition=$2
   calls=$(printf '%s\n' "${@:3}" | jq -sc .)
-  time=$(printf '0x%x' $(($(date +%s) + 3600)))
+  # Simulate one second after the pinned block so reruns use the same time and fork rules.
+  time=$(rpc $tempo eth_getBlockByNumber "[\"$block\",false]" | jq -er .result.timestamp) || exit 126
+  time=$(printf '0x%x' $((time + 1)))
   state=$(mktemp)
   trap 'rm -f "$state"' EXIT
   echo {} >"$state"
@@ -116,7 +118,8 @@ replay_flow() (
   expected=$(outcomes "$reference")
   jq -e "all(.[]; .status == \"0x1\") and ($condition)" <<<"$expected" >/dev/null ||
     { echo "Unexpected mainnet outcome: $expected" >&2; exit 1; }
-  active=$(rpc $tempo tempo_forkSchedule '[]' | jq -er .result.active) || exit 126
+  active=$(rpc $tempo tempo_forkSchedule '[]' |
+    jq -er --argjson time $((time)) '[.result.schedule[] | select(.activationTime <= $time)] | last.name') || exit 126
   printf 'mainnet %s: ' "$active"
   gas "$reference"
 

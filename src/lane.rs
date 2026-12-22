@@ -18,6 +18,14 @@ const PROTOCOL_FAILURE: u8 = 10;
 const SIGNER: &str =
     "https://github.com/tempoxyz/tempo/.github/workflows/integration-bundle.yml@refs/heads/main";
 const LANE_SCRIPT: &str = include_str!("../harness/lane.sh");
+// Archive the pinned commit and each submodule at its recorded commit. Git archive skips submodules.
+const EXPORT_SCRIPT: &str = r#"
+status=$(git submodule status --recursive)
+if grep '^-' <<<"$status" >&2; then echo 'uninitialized submodules' >&2; exit 1; fi
+git archive --format=tar -o "$SOURCE/root.tar" "$1"
+git submodule foreach --quiet --recursive \
+  'git archive --format=tar --prefix="$displaypath/" -o "$(mktemp "$SOURCE/XXXXXX")" "$sha1"'
+"#;
 const SETUP_TIMEOUT_SECS: u64 = 2 * 60;
 const MAX_REPORT_BYTES: u64 = 64_000_000;
 const MAX_SNAPSHOT_BYTES: u64 = 8_000_000;
@@ -108,11 +116,13 @@ impl Run {
                 run_capture(git().args(["rev-parse", "HEAD"]))? == *rev,
                 "private checkout does not match pin"
             );
+            let source = dir.join("source");
+            fs::create_dir(&source)?;
             run(
-                git()
-                    .args(["archive", "--format=tar", "-o"])
-                    .arg(dir.join("source.tar"))
-                    .arg(rev),
+                Command::new("bash")
+                    .args(["-euo", "pipefail", "-c", EXPORT_SCRIPT, "export", rev])
+                    .current_dir(&checkout)
+                    .env("SOURCE", source),
                 SETUP_TIMEOUT_SECS,
             )
             .wrap_err("exporting private checkout")?;
