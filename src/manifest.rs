@@ -47,8 +47,6 @@ pub(crate) struct Manifest {
     contact: Option<String>,
     /// Project title for the explorer, defaulting to the name.
     pub display_name: Option<String>,
-    /// GitHub organization that owns the project.
-    pub github: Option<String>,
     /// Repository and commit every listed contract was built from.
     pub source: Option<Source>,
     /// Explorer labels by network, independent of replay.
@@ -103,9 +101,6 @@ impl Manifest {
         if let Some(name) = &entry.display_name {
             check_label(name).map_err(|_| eyre::eyre!("invalid display_name"))?;
         }
-        if let Some(org) = &entry.github {
-            ensure_matches!(org, "[a-z0-9][a-z0-9-]{0,38}", "github");
-        }
         let empty = BTreeMap::new();
         let networks = entry.addresses.as_ref().unwrap_or(&empty);
         match &entry.shadow {
@@ -145,13 +140,6 @@ impl Manifest {
         }
         if let Some(source) = &entry.source {
             check_source(&source.repo, &source.rev)?;
-            let owner = source.repo.split('/').nth(3);
-            ensure!(
-                owner
-                    .zip(entry.github.as_deref())
-                    .is_some_and(|(owner, org)| owner.eq_ignore_ascii_case(org)),
-                "source repo must belong to the github account"
-            );
         }
         if let Some(forge) = &entry.forge {
             check_source(&forge.repo, &forge.rev)?;

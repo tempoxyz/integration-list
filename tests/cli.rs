@@ -15,7 +15,7 @@ const ADDRESS: &str = "0xABababababababababababababababababababab";
 const LABEL: &str = "[addresses.mainnet]\n'0xABababababababababababababababababababab'='Pool'\n";
 const BUNDLE: &str = "ghcr.io/tempoxyz/tempo-integration@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const MANIFEST_PATH: &str = "protocols/example/manifest.toml";
-const LISTING: &str = "display_name='Example Pool'\ngithub='example'\nsource={repo='https://github.com/example/protocol',rev='8123456789abcdef0123456789abcdef01234567'}\n";
+const LISTING: &str = "display_name='Example Pool'\nsource={repo='https://github.com/example/protocol',rev='8123456789abcdef0123456789abcdef01234567'}\n";
 
 fn forge() -> String {
     format!("{HEADER}[forge]\n{SOURCE}profile = \"default\"\ngas = true\n")
@@ -145,13 +145,6 @@ fn accepts_listing_metadata() {
 }
 
 #[test_case("Example Pool", "Pool ", "invalid display_name")]
-#[test_case("github='example'", "github='Example'", "invalid github")]
-#[test_case("github='example'", "github=['example']", "invalid type")]
-#[test_case(
-    "github='example'",
-    "github='other'",
-    "source repo must belong to the github account"
-)]
 #[test_case("protocol'", "protocol',status='matched'", "unknown field")]
 #[test_case("display_name", "website='x'\ndisplay_name", "unknown field")]
 fn rejects_invalid_listing(from: &str, to: &str, expected: &str) {

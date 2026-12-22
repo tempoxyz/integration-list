@@ -48,25 +48,24 @@ Optional metadata adds a project page, website and source links.
 
 ```toml
 display_name = "Example Protocol"
-github = "example"
 source = { repo = "https://github.com/example/protocol", rev = "0123456789abcdef0123456789abcdef01234567" }
 ```
 
 - **Display name** follows the label rules and defaults to the name.
-- **GitHub** is the lowercase organization that owns the project. Its blog becomes the
-  website, reduced to `https://<host>`, only if GitHub verified the organization.
-- **Source** must be owned by `github`, and `rev` must be on its default branch. An address
-  links to it when every verified file on [contracts.tempo.xyz](https://contracts.tempo.xyz)
-  outside `lib/` and `node_modules/` equals the file at `rev`.
-  EIP-1967 proxies compare their implementation.
+- **Source** `rev` must be on the repository's default branch. An address links to it when
+  every verified file on [contracts.tempo.xyz](https://contracts.tempo.xyz) outside `lib/`
+  and `node_modules/` equals the file at `rev`. An EIP-1967 proxy and its implementation
+  must both match.
+- **Website** is the blog of the account that owns the source repository, reduced to
+  `https://<host>`, only if GitHub verified that organization.
 
-For outside PRs, CI also reports whether the author merged a PR in the organization's
+For outside PRs, CI also reports whether the author merged a PR in that account's
 repositories in the last year or is a public member. Code owners use it when reviewing.
 Run `cargo run --locked -- validate --online` to print these checks.
 
 The [publish workflow](.github/workflows/publish.yml) serves `registry.json` on GitHub Pages
 after each merge and nightly, keeping the last copy if a check cannot run. Each project has
-`display_name`, `website`, `github` and `networks.<network>.<address>` with a `label` and an
+`display_name`, `website` and `networks.<network>.<address>` with a `label` and an
 optional `source` of `repo`, `rev` and `path`. Absent checks omit their fields.
 
 ## Optional checks

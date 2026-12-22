@@ -25,8 +25,6 @@ struct Project<'a> {
     display_name: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     website: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    github: Option<&'a str>,
     networks: BTreeMap<Chain, BTreeMap<String, Address<'a>>>,
 }
 
@@ -93,8 +91,7 @@ impl Checks {
         }
         Project {
             display_name: entry.display_name.as_deref().unwrap_or(&entry.name),
-            website: entry.github.as_deref().and_then(|org| self.website(org)),
-            github: entry.github.as_deref(),
+            website: source.and_then(|s| self.website(owner(s))),
             networks,
         }
     }
@@ -165,8 +162,8 @@ impl Checks {
             .collect()
     }
 
-    /// Main contract path when the verified contract, or the implementation behind an
-    /// EIP-1967 proxy, was built from the tree.
+    /// Main contract path when the verified contract was built from the tree. An EIP-1967
+    /// proxy and its implementation must both match, and the path is the implementation's.
     fn matched_path(
         &self,
         chain: Chain,
@@ -175,11 +172,15 @@ impl Checks {
     ) -> Option<String> {
         let target = self.implementation(chain, address)?;
         let id = network(chain).0;
-        let url = format!(
-            "{CONTRACTS}/{id}/{}?fields=sources,compilation.fullyQualifiedName",
-            target.as_deref().unwrap_or(address)
-        );
-        matched_path(&self.json(&url, None)?, tree)
+        let matched = |address: &str| {
+            let url =
+                format!("{CONTRACTS}/{id}/{address}?fields=sources,compilation.fullyQualifiedName");
+            matched_path(&self.json(&url, None)?, tree)
+        };
+        if target.is_some() {
+            matched(address)?;
+        }
+        matched(target.as_deref().unwrap_or(address))
     }
 
     /// EIP-1967 implementation, or `None` inside when the address is not a proxy.
@@ -270,8 +271,10 @@ pub(crate) fn summarize<'a>(
     for entry in entries {
         let project = checks.project(entry);
         let website = project.website.as_deref().unwrap_or("none");
-        let identity = match (author, entry.github.as_deref()) {
-            (Some(login), Some(org)) if checks.vouches(org, login) => ", identity verified",
+        let identity = match (author, entry.source.as_ref()) {
+            (Some(login), Some(source)) if checks.vouches(owner(source), login) => {
+                ", identity verified"
+            }
             (Some(_), _) => ", identity unverified",
             _ => "",
         };
@@ -367,6 +370,14 @@ fn website_url(blog: &str) -> Result<String> {
     );
     ensure!(!host.ends_with(".localhost"), "invalid website");
     Ok(format!("https://{host}"))
+}
+
+/// Account that owns the source repository.
+fn owner(source: &Source) -> &str {
+    repo_path(&source.repo)
+        .split('/')
+        .next()
+        .unwrap_or_default()
 }
 
 fn repo_path(url: &str) -> &str {
