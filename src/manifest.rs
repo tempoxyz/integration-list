@@ -8,7 +8,6 @@ use std::{
 
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
 const MAX_OWNERS: usize = 8;
-const MAX_GITHUB: usize = 4;
 const MAX_SHADOW_CONTRACTS: usize = 64;
 
 /// Whether the whole value matches, including for fields passed to external commands.
@@ -48,14 +47,10 @@ pub(crate) struct Manifest {
     contact: Option<String>,
     /// Project title for the explorer, defaulting to the name.
     pub display_name: Option<String>,
-    /// GitHub organizations or users that own the project.
-    #[serde(default)]
-    pub github: Vec<String>,
-    /// Source repository for every address unless overridden in `sources`.
+    /// GitHub organization that owns the project.
+    pub github: Option<String>,
+    /// Repository and commit every listed contract was built from.
     pub source: Option<Source>,
-    /// Per-address source overrides by network.
-    #[serde(default)]
-    sources: BTreeMap<Chain, BTreeMap<String, Source>>,
     /// Explorer labels by network, independent of replay.
     pub addresses: Option<BTreeMap<Chain, BTreeMap<String, String>>>,
     /// Replay registered addresses or an explicit contract list on one chain.
@@ -108,9 +103,8 @@ impl Manifest {
         if let Some(name) = &entry.display_name {
             check_label(name).map_err(|_| eyre::eyre!("invalid display_name"))?;
         }
-        ensure!(entry.github.len() <= MAX_GITHUB, "invalid github");
-        for login in &entry.github {
-            ensure_matches!(login, "[a-z0-9][a-z0-9-]{0,38}", "github");
+        if let Some(org) = &entry.github {
+            ensure_matches!(org, "[a-z0-9][a-z0-9-]{0,38}", "github");
         }
         let empty = BTreeMap::new();
         let networks = entry.addresses.as_ref().unwrap_or(&empty);
@@ -149,28 +143,14 @@ impl Manifest {
                 check_label(label)?;
             }
         }
-        for (chain, overrides) in &entry.sources {
-            let mut seen = HashSet::with_capacity(overrides.len());
-            for address in overrides.keys() {
-                ensure!(seen.insert(address_key(address)?), "duplicate address");
-                ensure!(
-                    networks.get(chain).is_some_and(|labels| labels
-                        .keys()
-                        .any(|a| a.eq_ignore_ascii_case(address))),
-                    "source for unlisted address on {chain:?}: {address}"
-                );
-            }
-        }
-        let claimed = entry.source.iter();
-        for source in claimed.chain(entry.sources.values().flat_map(BTreeMap::values)) {
+        if let Some(source) = &entry.source {
             check_source(&source.repo, &source.rev)?;
-            let owner = source.repo.split('/').nth(3).unwrap_or_default();
+            let owner = source.repo.split('/').nth(3);
             ensure!(
-                entry
-                    .github
-                    .iter()
-                    .any(|login| login.eq_ignore_ascii_case(owner)),
-                "source repo must belong to a github account"
+                owner
+                    .zip(entry.github.as_deref())
+                    .is_some_and(|(owner, org)| owner.eq_ignore_ascii_case(org)),
+                "source repo must belong to the github account"
             );
         }
         if let Some(forge) = &entry.forge {
@@ -200,28 +180,6 @@ impl Manifest {
             .iter()
             .map(String::as_str)
             .filter(|owner| !owner.contains('/'))
-    }
-
-    /// Source claim for one registered address.
-    pub fn source_for(&self, chain: Chain, address: &str) -> Option<&Source> {
-        self.sources
-            .get(&chain)
-            .and_then(|overrides| {
-                overrides
-                    .iter()
-                    .find_map(|(a, source)| a.eq_ignore_ascii_case(address).then_some(source))
-            })
-            .or(self.source.as_ref())
-    }
-
-    /// Every GitHub repository URL the manifest links.
-    pub fn repos(&self) -> impl Iterator<Item = &str> {
-        let sources = self.source.iter();
-        sources
-            .chain(self.sources.values().flat_map(BTreeMap::values))
-            .map(|source| source.repo.as_str())
-            .chain(self.forge.iter().map(|forge| forge.repo.as_str()))
-            .chain(self.script.iter().map(|script| script.repo.as_str()))
     }
 
     /// Whether this protocol counts toward the limit on entries with checks.

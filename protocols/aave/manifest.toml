@@ -2,8 +2,8 @@ name = "aave"
 owners = []
 tier = "advisory"
 display_name = "Aave V4"
-github = ["aave"]
-source = { repo = "https://github.com/aave/aave-v4", rev = "0e4c59a9999b45b711eacbb73a71967195d23e2e" }
+github = "aave"
+source = { repo = "https://github.com/aave/aave-v4", rev = "a7d888da59d00fc5c8c75b6cdaa2719f6a3a4b11" }
 
 [addresses.mainnet]
 "0x0a5E3925ba7d67013d3041297AB904A2204c011a" = "Aave V4 Access Manager"

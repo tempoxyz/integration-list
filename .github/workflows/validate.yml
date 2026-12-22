@@ -52,9 +52,7 @@ jobs:
           git worktree add -q --detach --no-checkout proposed
           git -C proposed read-tree --reset -u "$tree"
           if [[ $TEMPO_MEMBER == true ]]; then
-            # Run listing checks only for the protocols this PR changes.
-            changed=$(git diff --name-only "$GITHUB_SHA" "$tree" -- protocols | cut -d/ -f2 | sort -u | paste -sd,)
-            cargo run --locked -- validate proposed ${changed:+"--online=$changed"}
+            cargo run --locked -- validate proposed --online
           else
             git diff --no-renames --name-only -z "$GITHUB_SHA" "$tree" |
               cargo run --locked -- review proposed --author "@$PR_AUTHOR" --online

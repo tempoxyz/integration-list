@@ -289,7 +289,7 @@ fn verify_and_pull_bundle(bundle: &str, compat: bool) -> Result<String> {
     Ok(fork.to_owned())
 }
 
-pub(crate) fn run(cmd: &mut Command, seconds: u64) -> Result<()> {
+fn run(cmd: &mut Command, seconds: u64) -> Result<()> {
     let status = run_status(cmd, seconds)?;
     ensure!(status.success(), "command failed with {status}");
     Ok(())
@@ -307,7 +307,7 @@ fn run_status(cmd: &mut Command, seconds: u64) -> Result<ExitStatus> {
     Ok(status)
 }
 
-pub(crate) fn run_capture(cmd: &mut Command) -> Result<String> {
+fn run_capture(cmd: &mut Command) -> Result<String> {
     let mut file = tempfile::tempfile()?;
     run(cmd.stdout(file.try_clone()?), 30)?;
     file.rewind()?;

@@ -2,7 +2,6 @@ mod checks;
 mod lane;
 mod manifest;
 
-use checks::Author;
 use clap::Parser;
 use eyre::{OptionExt, Result, WrapErr, ensure};
 use lane::Check;
@@ -26,10 +25,9 @@ enum Cli {
     Validate {
         #[arg(default_value = ".")]
         root: PathBuf,
-        /// Print identity, website and source checks using read-only network requests,
-        /// optionally only for the comma-separated protocols.
-        #[arg(long, num_args = 0..=1, require_equals = true, value_delimiter = ',')]
-        online: Option<Vec<String>>,
+        /// Print website and source checks using read-only network requests.
+        #[arg(long)]
+        online: bool,
     },
     /// Check a non-member PR against this checkout using git diff --name-only -z on stdin.
     Review {
@@ -68,11 +66,8 @@ fn main() -> Result<ExitCode> {
     match Cli::parse() {
         Cli::Validate { root, online } => {
             let entries = registry(&root)?;
-            if let Some(names) = online {
-                let selected = entries
-                    .iter()
-                    .filter(|entry| names.is_empty() || names.contains(&entry.name));
-                checks::summarize(selected, Author::Tempo)?;
+            if online {
+                checks::summarize(&entries, None)?;
             }
             println!("Validated {} protocols", entries.len());
         }
@@ -120,7 +115,7 @@ fn main() -> Result<ExitCode> {
             );
             if online {
                 let login = author.trim_start_matches('@');
-                checks::summarize([proposed], Author::Login(login))?;
+                checks::summarize([proposed], Some(login))?;
             }
         }
         Cli::Plan { check, forks } => {

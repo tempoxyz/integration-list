@@ -44,78 +44,30 @@ Tempo members can update any project, set release tiers and reserve advisory pil
 
 ### Explorer listing
 
-Add optional metadata for the project page and source links.
+Optional metadata adds a project page, website and source links.
 
 ```toml
 display_name = "Example Protocol"
-github = ["example"]
+github = "example"
 source = { repo = "https://github.com/example/protocol", rev = "0123456789abcdef0123456789abcdef01234567" }
-
-[sources.mainnet]
-"0x2222222222222222222222222222222222222222" = { repo = "https://github.com/example/oracle", rev = "89abcdef0123456789abcdef0123456789abcdef" }
 ```
 
-- **Display name** follows the label rules and defaults to the project name.
-- **GitHub** lists up to four lowercase organization or user logins that own the project.
-- **Source** applies to every address. A `[sources.<network>]` entry overrides it for one
-  registered address. Each repository must belong to a `github` account.
-- Status, website and verification are computed, so manifests cannot set them.
+- **Display name** follows the label rules and defaults to the name.
+- **GitHub** is the lowercase organization that owns the project. Its blog becomes the
+  website, reduced to `https://<host>`, only if GitHub verified the organization.
+- **Source** must be owned by `github`, and `rev` must be on its default branch. An address
+  links to it when every verified file on [contracts.tempo.xyz](https://contracts.tempo.xyz)
+  outside `lib/`, `node_modules/` and remapped paths equals the file at `rev`.
+  EIP-1967 proxies compare their implementation.
 
-CI checks listings with read-only requests and never fails a PR over them. Errors count as unverified.
+For outside PRs, CI also reports whether the author merged a PR in the organization's
+repositories in the last year or is a public member. Code owners use it when reviewing.
+Run `cargo run --locked -- validate --online` to print these checks.
 
-- **Identity** applies to outside PRs that change a project with `github`. For any listed account,
-  the author must have merged one of its PRs in the last 12 months, be a public member, or have last
-  changed `.tempo/integration.toml` with `name = "<project>"` on the default branch of its `.github`
-  repository or a repository the manifest links. Otherwise CI reports an unverified identity and code
-  owners review as usual. Tempo members and pilots skip this check.
-- **Website** is the blog of the first GitHub-verified organization that vouched for the author
-  (any listed one for Tempo), reduced to `https://<host>`. Unverified identities get none.
-- **Source** requires `rev` in the history of a branch or tag of `repo` itself, not only of a fork.
-  Each file of the contract verified on [contracts.tempo.xyz](https://contracts.tempo.xyz) must equal the
-  file at `rev`, with submodules at their recorded commits. An EIP-1967 proxy and its implementation
-  must both match, and the weaker result applies. `partial` means only files under `lib/`,
-  `node_modules/` or submodules differ, never the main contract file.
-
-Run `cargo run --locked -- validate --online` to print these checks. Set `GH_TOKEN` for the merged PR check.
-
-The [publish workflow](.github/workflows/publish.yml) serves `registry.json` on GitHub Pages after each
-merge and nightly, judging identity by the author of the PR that last changed each manifest. A listing
-loses its website or source once a check stops holding. If any request fails, the previous registry
-stays published. Optional fields are omitted and addresses are lowercase.
-
-```json
-{
-  "version": 1,
-  "generated_at": "2026-01-01T00:00:00Z",
-  "registry_commit": "<sha>",
-  "projects": {
-    "example": {
-      "display_name": "Example Protocol",
-      "website": "https://example.com",
-      "github": ["example"],
-      "identity": "verified",
-      "networks": {
-        "mainnet": {
-          "0x1111111111111111111111111111111111111111": {
-            "label": "Example Pool",
-            "source": {
-              "repo": "https://github.com/example/protocol",
-              "rev": "0123456789abcdef0123456789abcdef01234567",
-              "path": "src/Pool.sol",
-              "status": "matched",
-              "implementation": "0x3333333333333333333333333333333333333333"
-            },
-            "sourcify_match": "exact_match"
-          }
-        }
-      }
-    }
-  }
-}
-```
-
-`identity` is `verified`, `unverified` or `tempo`. `status` is `matched` or `partial`.
-`implementation` appears for proxies and `sourcify_match` is `exact_match` or `match` for verified contracts.
+The [publish workflow](.github/workflows/publish.yml) serves `registry.json` on GitHub Pages
+after each merge and nightly, keeping the last copy if a check cannot run. Each project has
+`display_name`, `website`, `github` and `networks.<network>.<address>` with a `label` and an
+optional `source` of `repo`, `rev` and `path`. Absent checks omit their fields.
 
 ## Optional checks
 
