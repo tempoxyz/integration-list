@@ -70,18 +70,20 @@ CI checks listings with read-only requests and never fails a PR over them. Error
   changed `.tempo/integration.toml` with `name = "<project>"` on the default branch of its `.github`
   repository or a repository the manifest links. Otherwise CI reports an unverified identity and code
   owners review as usual. Tempo members and pilots skip this check.
-- **Website** is the blog of the first listed organization that GitHub verified, reduced to
-  `https://<host>`. Projects with an unverified identity get none.
+- **Website** is the blog of the first GitHub-verified organization that vouched for the author
+  (any listed one for Tempo), reduced to `https://<host>`. Unverified identities get none.
 - **Source** requires `rev` in the history of a branch or tag of `repo` itself, not only of a fork.
   Each file of the contract verified on [contracts.tempo.xyz](https://contracts.tempo.xyz) must equal the
-  file at `rev`, with submodules at their recorded commits. EIP-1967 proxies use their implementation.
-  `partial` means only files under `lib/`, `node_modules/` or submodules differ.
+  file at `rev`, with submodules at their recorded commits. An EIP-1967 proxy and its implementation
+  must both match, and the weaker result applies. `partial` means only files under `lib/`,
+  `node_modules/` or submodules differ, never the main contract file.
 
 Run `cargo run --locked -- validate --online` to print these checks. Set `GH_TOKEN` for the merged PR check.
 
 The [publish workflow](.github/workflows/publish.yml) serves `registry.json` on GitHub Pages after each
 merge and nightly, judging identity by the author of the PR that last changed each manifest. A listing
-loses its website or source once a check stops holding. Optional fields are omitted and addresses are lowercase.
+loses its website or source once a check stops holding. If any request fails, the previous registry
+stays published. Optional fields are omitted and addresses are lowercase.
 
 ```json
 {

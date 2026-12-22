@@ -8,6 +8,7 @@ use eyre::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
+    cell::Cell,
     collections::{BTreeMap, HashMap},
     env, fs,
     io::Write,
@@ -15,7 +16,7 @@ use std::{
     path::Path,
     process::{Command, Stdio},
     rc::Rc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tempfile::{NamedTempFile, TempDir};
 
@@ -27,6 +28,7 @@ const INTEGRATION_FILE: &str = ".tempo/integration.toml";
 const YEAR_SECS: u64 = 365 * 24 * 60 * 60;
 
 /// Who proposed the listing's current state.
+#[derive(Clone, Copy)]
 pub(crate) enum Author<'a> {
     /// Tempo members skip the identity check.
     Tempo,
@@ -45,7 +47,7 @@ struct Registry<'a> {
 }
 
 #[derive(Serialize)]
-pub(crate) struct Project<'a> {
+struct Project<'a> {
     display_name: &'a str,
     category: Category,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -82,11 +84,12 @@ struct SourceMatch<'a> {
     implementation: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+/// Ordered from weakest to strongest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Status {
-    Matched,
     Partial,
+    Matched,
 }
 
 /// Git tree of one commit with submodules at their recorded commits.
@@ -122,17 +125,21 @@ struct Integration {
 }
 
 /// Cached network lookups shared by every project in one run.
-pub(crate) struct Checks {
+struct Checks {
     /// Header file so the token never appears in process arguments.
     auth: Option<NamedTempFile>,
     registry: String,
     contracts: HashMap<(Chain, String), Option<Rc<Value>>>,
     trees: HashMap<(String, String), Option<Rc<Tree>>>,
     clones: HashMap<String, Option<TempDir>>,
+    /// Set when a request fails for reasons other than a definite answer.
+    failed: Cell<bool>,
+    deadline: Instant,
 }
 
 impl Checks {
-    pub fn new() -> Result<Self> {
+    /// Checks that stop making requests once the budget is spent.
+    fn new(budget: Duration) -> Result<Self> {
         let token = env::var("GH_TOKEN").or_else(|_| env::var("GITHUB_TOKEN"));
         let auth = match token {
             Ok(token) if !token.is_empty() => {
@@ -149,15 +156,19 @@ impl Checks {
             contracts: HashMap::new(),
             trees: HashMap::new(),
             clones: HashMap::new(),
+            failed: Cell::new(false),
+            deadline: Instant::now() + budget,
         })
     }
 
-    pub fn project<'a>(&mut self, entry: &'a Manifest, author: Author) -> Project<'a> {
-        let identity = self.identity(entry, author);
-        let website = match identity {
-            Identity::Unverified => None,
-            _ => self.website(&entry.github),
-        };
+    /// Whether some checks could not run, so their results may be missing.
+    fn incomplete(&self) -> bool {
+        self.failed.get()
+    }
+
+    fn project<'a>(&mut self, entry: &'a Manifest, author: Author) -> Project<'a> {
+        let (identity, trusted) = self.identity(entry, author);
+        let website = self.website(&trusted);
         let mut networks = BTreeMap::new();
         for (&chain, labels) in entry.addresses.iter().flatten() {
             let mut addresses = BTreeMap::new();
@@ -189,37 +200,55 @@ impl Checks {
         }
     }
 
-    fn identity(&mut self, entry: &Manifest, author: Author) -> Identity {
+    /// Identity and the listed accounts trusted to supply the website.
+    fn identity<'a>(&mut self, entry: &'a Manifest, author: Author) -> (Identity, Vec<&'a str>) {
+        let tempo = (
+            Identity::Tempo,
+            entry.github.iter().map(String::as_str).collect(),
+        );
         let login = match author {
-            _ if entry.codeowners().next().is_none() => return Identity::Tempo,
-            Author::Tempo => return Identity::Tempo,
+            _ if entry.codeowners().next().is_none() => return tempo,
+            Author::Tempo => return tempo,
             Author::Login(login) => login.to_owned(),
             Author::LastChange(commit) => match self.last_change(&entry.name, commit) {
-                Some((_, true)) => return Identity::Tempo,
+                Some((_, true)) => return tempo,
                 Some((login, false)) => login,
-                None => return Identity::Unverified,
+                None => return (Identity::Unverified, Vec::new()),
             },
         };
-        if self.verifies(entry, &login) {
-            Identity::Verified
-        } else {
-            Identity::Unverified
+        let vouchers = self.vouchers(entry, &login);
+        match vouchers.is_empty() {
+            true => (Identity::Unverified, vouchers),
+            false => (Identity::Verified, vouchers),
         }
     }
 
-    /// Accept the author if any listed account vouches for them.
-    fn verifies(&self, entry: &Manifest, login: &str) -> bool {
-        let orgs = &entry.github;
-        full_match!(login, "[A-Za-z0-9-]{1,39}")
-            && (orgs.iter().any(|org| {
-                org.eq_ignore_ascii_case(login)
-                    || self.status(&format!("/orgs/{org}/public_members/{login}")) == Some(204)
-            }) || self.merged_by(orgs, login)
-                || orgs.iter().any(|org| self.names_author(entry, org, login)))
+    /// Listed accounts that vouch for the author. Only these can supply the website, since
+    /// an author can always list an account they control.
+    fn vouchers<'a>(&self, entry: &'a Manifest, login: &str) -> Vec<&'a str> {
+        if !full_match!(login, "[A-Za-z0-9-]{1,39}") {
+            return Vec::new();
+        }
+        let merged = self.merged_by(&entry.github, login);
+        let vouches = |org: &&str| {
+            org.eq_ignore_ascii_case(login)
+                || merged.contains(org)
+                || self.status(&format!("/orgs/{org}/public_members/{login}")) == Some(204)
+                || self.names_author(entry, org, login)
+        };
+        entry
+            .github
+            .iter()
+            .map(String::as_str)
+            .filter(vouches)
+            .collect()
     }
 
-    /// Whether the author merged a PR in a listed account's repository within a year.
-    fn merged_by(&self, orgs: &[String], login: &str) -> bool {
+    /// Listed accounts in whose repositories the author merged a PR within a year.
+    fn merged_by<'a>(&self, orgs: &'a [String], login: &str) -> Vec<&'a str> {
+        if orgs.is_empty() {
+            return Vec::new();
+        }
         let since = &utc(now() - YEAR_SECS)[..10];
         // Mergers usually also review, comment on or author the PRs they merge.
         let searches: String = orgs
@@ -234,20 +263,23 @@ impl Checks {
             .collect();
         let body = json!({ "query": format!("{{{searches}}}") }).to_string();
         let Some(response) = self.json(&format!("{GITHUB_API}/graphql"), Some(&body)) else {
-            return false;
+            return Vec::new();
         };
-        let searches = response["data"]
-            .as_object()
-            .into_iter()
-            .flat_map(Map::values);
+        if response.get("errors").is_some() {
+            self.failed.set(true);
+        }
+        let merged = |search: &Value| {
+            let prs = search["nodes"].as_array().into_iter().flatten();
+            prs.filter_map(|pr| pr["mergedBy"]["login"].as_str())
+                .any(|merger| merger.eq_ignore_ascii_case(login))
+        };
+        // Two searches per account, aliased s0, s1, ... in order.
+        let searches = response["data"].as_object().into_iter().flatten();
         searches
-            .filter_map(|search| search["nodes"].as_array())
-            .flatten()
-            .any(|pr| {
-                pr["mergedBy"]["login"]
-                    .as_str()
-                    .is_some_and(|merger| merger.eq_ignore_ascii_case(login))
-            })
+            .filter(|(_, search)| merged(search))
+            .filter_map(|(alias, _)| orgs.get(alias.get(1..)?.parse::<usize>().ok()? / 2))
+            .map(String::as_str)
+            .collect()
     }
 
     /// Whether the author last changed an integration file naming this project in an
@@ -313,8 +345,8 @@ impl Checks {
         Some((login.to_owned(), member))
     }
 
-    /// Blog of the first listed organization that GitHub verified.
-    fn website(&self, orgs: &[String]) -> Option<String> {
+    /// Blog of the first trusted organization that GitHub verified.
+    fn website(&self, orgs: &[&str]) -> Option<String> {
         orgs.iter().find_map(|org| {
             let org = self.api(&format!("/orgs/{org}"))?;
             if org["is_verified"] != true {
@@ -334,37 +366,57 @@ impl Checks {
         if !self.reachable(repo, &claim.rev) {
             return None;
         }
+        let (mut status, mut path) = self.matches(chain, address, repo, &claim.rev)?;
+        // A proxy and its implementation must both come from the claimed source.
         let implementation = self.implementation(chain, address)?;
-        let contract = self.contract(chain, implementation.as_deref().unwrap_or(address))?;
+        if let Some(implementation) = &implementation {
+            let (inner, inner_path) = self.matches(chain, implementation, repo, &claim.rev)?;
+            (status, path) = (status.min(inner), inner_path);
+        }
+        Some(SourceMatch {
+            repo: &claim.repo,
+            rev: &claim.rev,
+            path,
+            status,
+            implementation,
+        })
+    }
+
+    /// Status and main contract path of one verified contract against a repository.
+    fn matches(
+        &mut self,
+        chain: Chain,
+        address: &str,
+        repo: &str,
+        rev: &str,
+    ) -> Option<(Status, String)> {
+        let contract = self.contract(chain, address)?;
         let (path, _) = contract["compilation"]["fullyQualifiedName"]
             .as_str()?
             .rsplit_once(':')?;
         if !full_match!(path, "[A-Za-z0-9_@./+-]{1,256}") {
             return None;
         }
-        let root = self.tree(repo, &claim.rev)?;
+        let root = self.tree(repo, rev)?;
         let status = status(
             contract["sources"].as_object()?,
+            path,
             |file| self.blob(&root, file),
             |file| root.is_dependency(file),
         )?;
-        Some(SourceMatch {
-            repo: &claim.repo,
-            rev: &claim.rev,
-            path: path.to_owned(),
-            status,
-            implementation,
-        })
+        Some((status, path.to_owned()))
     }
 
     /// Require `rev` in the history of the repository's own branches or tags. GitHub also
     /// serves fork commits under the parent's URL, so the API cannot tell them apart.
     fn reachable(&mut self, repo: &str, rev: &str) -> bool {
-        let clone = self
-            .clones
-            .entry(repo.to_owned())
-            .or_insert_with(|| clone(repo).ok());
-        clone.as_ref().is_some_and(|dir| {
+        if !self.clones.contains_key(repo) {
+            // A missing repository is a definite answer. Clone errors after that are not.
+            let exists = self.status(&format!("/repos/{repo}")) == Some(200);
+            let dir = exists.then(|| clone(repo).inspect_err(|_| self.failed.set(true)).ok());
+            self.clones.insert(repo.to_owned(), dir.flatten());
+        }
+        self.clones[repo].as_ref().is_some_and(|dir| {
             let refs = [
                 "for-each-ref",
                 "--count=1",
@@ -387,8 +439,9 @@ impl Checks {
             "params": [address, IMPLEMENTATION_SLOT, "latest"],
         });
         let response = self.json(network(chain).1, Some(&request.to_string()))?;
-        let word = response["result"].as_str()?;
+        let word = response["result"].as_str().unwrap_or_default();
         if !full_match!(word, "0x[0-9a-f]{64}") {
+            self.failed.set(true);
             return None;
         }
         let implementation = &word[26..];
@@ -488,8 +541,20 @@ impl Checks {
         }
     }
 
-    /// Bounded HTTPS request. Only the GitHub API receives the token.
+    /// Bounded HTTPS request. Only the GitHub API receives the token. Transport errors,
+    /// rate limits and server errors mark the run incomplete.
     fn fetch(&self, url: &str, body: Option<&str>, raw: bool) -> Option<(u16, Vec<u8>)> {
+        let response = (Instant::now() < self.deadline)
+            .then(|| self.request(url, body, raw))
+            .flatten()
+            .filter(|(code, _)| !matches!(code, 0 | 403 | 429 | 500..));
+        if response.is_none() {
+            self.failed.set(true);
+        }
+        response
+    }
+
+    fn request(&self, url: &str, body: Option<&str>, raw: bool) -> Option<(u16, Vec<u8>)> {
         let mut curl = Command::new("curl");
         curl.args(["-sS", "--proto", "=https", "--max-time", "30"])
             .args(["--max-filesize", "64000000", "-w", "%{http_code}"]);
@@ -528,10 +593,11 @@ impl Checks {
     }
 }
 
-/// Write registry.json from every manifest at the checked-out registry commit.
+/// Write registry.json from every manifest at the checked-out registry commit. Fail instead
+/// of writing when a check could not run, so the last complete registry stays published.
 pub(crate) fn publish(entries: &[Manifest], out: &Path) -> Result<()> {
     let commit = run_capture(Command::new("git").args(["rev-parse", "HEAD"]))?;
-    let mut checks = Checks::new()?;
+    let mut checks = Checks::new(Duration::from_secs(20 * 60))?;
     let projects = entries
         .iter()
         .map(|entry| {
@@ -550,6 +616,7 @@ pub(crate) fn publish(entries: &[Manifest], out: &Path) -> Result<()> {
     for (name, project) in &registry.projects {
         print(name, project);
     }
+    eyre::ensure!(!checks.incomplete(), "some checks could not run");
     fs::create_dir_all(out)?;
     fs::write(
         out.join("registry.json"),
@@ -558,8 +625,23 @@ pub(crate) fn publish(entries: &[Manifest], out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Print listing checks without writing anything.
+pub(crate) fn summarize<'a>(
+    entries: impl IntoIterator<Item = &'a Manifest>,
+    author: Author,
+) -> Result<()> {
+    let mut checks = Checks::new(Duration::from_secs(3 * 60))?;
+    for entry in entries {
+        print(&entry.name, &checks.project(entry, author));
+    }
+    if checks.incomplete() {
+        println!("Some checks could not run. Their results count as unverified.");
+    }
+    Ok(())
+}
+
 /// Readable summary of one listing.
-pub(crate) fn print(name: &str, project: &Project) {
+fn print(name: &str, project: &Project) {
     let website = project.website.as_deref().unwrap_or("none");
     let identity = format!("{:?}", project.identity).to_lowercase();
     println!("{name}: identity {identity}, website {website}");
@@ -588,22 +670,23 @@ pub(crate) fn print(name: &str, project: &Project) {
 }
 
 /// `matched` when every verified file equals the file at the pinned commit, `partial` when
-/// only dependency files differ or are missing.
+/// only dependency files other than the main contract differ or are missing.
 fn status(
     sources: &Map<String, Value>,
+    main: &str,
     mut blob: impl FnMut(&str) -> Option<String>,
     is_dependency: impl Fn(&str) -> bool,
 ) -> Option<Status> {
     let mut status = Status::Matched;
     for (path, source) in sources {
         if blob(path) != Some(blob_sha(source["content"].as_str()?)) {
-            if !is_dependency(path) {
+            if path == main || !is_dependency(path) {
                 return None;
             }
             status = Status::Partial;
         }
     }
-    Some(status)
+    sources.contains_key(main).then_some(status)
 }
 
 fn blob_sha(content: &str) -> String {
@@ -741,8 +824,9 @@ mod tests {
 
     // Recorded from contracts.tempo.xyz and the GitHub trees API for aave/aave-v4.
     #[test_case(None, "" => Some(Status::Matched))]
-    #[test_case(Some("src/dependencies/openzeppelin/IBeacon.sol"), "src/dependencies/" => Some(Status::Partial))]
-    #[test_case(Some("src/dependencies/openzeppelin/IBeacon.sol"), "lib/" => None)]
+    #[test_case(Some("IERC1967"), "src/dependencies/" => Some(Status::Partial))]
+    #[test_case(Some("IERC1967"), "lib/" => None)]
+    #[test_case(Some("IBeacon"), "src/dependencies/" => None)]
     fn source_status(missing: Option<&str>, dependency: &str) -> Option<Status> {
         let fixture = |name| {
             let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -759,10 +843,11 @@ mod tests {
                     item["sha"].as_str().unwrap(),
                 )
             })
-            .filter(|(path, _)| Some(*path) != missing)
+            .filter(|(path, _)| missing.is_none_or(|name| !path.contains(name)))
             .collect();
         status(
             contract["sources"].as_object().unwrap(),
+            "src/dependencies/openzeppelin/IBeacon.sol",
             |path| blobs.get(path).map(|sha| sha.to_string()),
             |path| path.starts_with(dependency),
         )
