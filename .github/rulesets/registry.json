@@ -25,7 +25,8 @@
       "parameters": {
         "strict_required_status_checks_policy": true,
         "required_status_checks": [
-          { "context": "validate", "integration_id": 15368 }
+          { "context": "validate", "integration_id": 15368 },
+          { "context": "harness", "integration_id": 15368 }
         ]
       }
     }

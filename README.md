@@ -39,8 +39,8 @@ Anyone can propose a new project. For updates, CI checks external PR authors
 against the **merged** `owners` list. An owner may change their project's manifest
 and README, including contracts, tests and owners. This grants no repository permissions.
 
-[Tempo code owners](.github/CODEOWNERS) review registry changes. Tempo members
-can update any project, set release tiers and reserve advisory pilots with `owners = []`.
+[Tempo code owners](.github/CODEOWNERS) review registry changes. From branches in this repository,
+Tempo members can update any project, set release tiers and reserve advisory pilots with `owners = []`.
 
 ## Optional checks
 
@@ -166,11 +166,11 @@ These scripts also need [Foundry](https://getfoundry.sh)'s `cast`.
    Add setup calls for missing prerequisites, such as approvals or halted markets.
 3. `replay_flow <block> <jq condition> <calls…>` takes calls built by `synthetic_call <from> <to> <signature> <args…>`.
 
-`replay_flow` runs the flow on mainnet at the pinned block and requires every call to
-succeed and the condition to hold. Choose a condition that proves the state changed.
+`replay_flow` runs the flow on mainnet one second after the pinned block and requires every
+call to succeed and the condition to hold. Choose a condition that proves the state changed.
 It then seeds local nodes with every account and slot the flow reads. Each fork must
-reproduce the mainnet outcomes, and the fork active on mainnet must also reproduce its
-gas. Set `FORKS` to choose the other forks. [Aave's supply](tests/aave/supply.sh) is the reference case.
+reproduce the mainnet outcomes, and the fork active on mainnet at that time must also
+reproduce its gas. Set `FORKS` to choose the other forks. [Aave's supply](tests/aave/supply.sh) is the reference case.
 
 ## Private CI
 
@@ -188,8 +188,8 @@ Check out your manifest on a disposable GitHub-hosted Ubuntu runner. Pin the
 For scripts, use `check: script` and replace `hardfork` with `bundle`.
 Set `compat: true` for a PR bundle. The default requires a release bundle.
 For private source, point `checkout` (CLI `--checkout`) at a local repository
-whose HEAD matches `rev`. Vendor dependencies in that commit. Git archives exclude
-untracked files and submodule contents. Private runs never affect releases.
+whose HEAD matches `rev`, with submodules checked out at their recorded commits. The run
+exports tracked files and submodules, not untracked files. Private runs never affect releases.
 
 ## Maintainers
 
