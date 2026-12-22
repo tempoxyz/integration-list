@@ -176,7 +176,7 @@ impl Checks {
         let target = self.implementation(chain, address)?;
         let id = network(chain).0;
         let url = format!(
-            "{CONTRACTS}/{id}/{}?fields=sources,compilation.fullyQualifiedName,compilation.compilerSettings",
+            "{CONTRACTS}/{id}/{}?fields=sources,compilation.fullyQualifiedName",
             target.as_deref().unwrap_or(address)
         );
         matched_path(&self.json(&url, None)?, tree)
@@ -314,24 +314,12 @@ pub(crate) fn publish(entries: &[Manifest], out: &Path) -> Result<()> {
 }
 
 /// Main contract path when every file outside dependency paths equals the file in the tree.
-/// Dependencies are `lib/`, `node_modules/` and remapping targets.
+/// Dependencies are `lib/` and `node_modules/`, never paths the deployer chose.
 fn matched_path(contract: &Value, tree: &HashMap<String, String>) -> Option<String> {
     let (path, _) = contract["compilation"]["fullyQualifiedName"]
         .as_str()?
         .rsplit_once(':')?;
-    let remappings = contract["compilation"]["compilerSettings"]["remappings"].as_array();
-    let dependencies = remappings
-        .into_iter()
-        .flatten()
-        .filter_map(|r| r.as_str()?.split_once('='));
-    let remapped = |file: &str| {
-        dependencies
-            .clone()
-            .any(|(_, dir)| !dir.is_empty() && file.starts_with(dir))
-    };
-    let own = |file: &str| {
-        !file.starts_with("lib/") && !file.starts_with("node_modules/") && !remapped(file)
-    };
+    let own = |file: &str| !file.starts_with("lib/") && !file.starts_with("node_modules/");
     let sources = contract["sources"].as_object()?;
     let matched = sources
         .iter()
@@ -406,19 +394,18 @@ mod tests {
     }
 
     // Recorded from contracts.tempo.xyz and the GitHub trees API for aave/aave-v4.
-    #[test_case("", "", "" => Some("src/dependencies/openzeppelin/IBeacon.sol".into()))]
-    #[test_case("IERC1967", "", "" => None)]
-    #[test_case("", "lib/x/A.sol", "" => Some("src/dependencies/openzeppelin/IBeacon.sol".into()))]
-    #[test_case("IERC1967", "", "oz/=src/dependencies/" => None)]
-    fn source_match(missing: &str, dependency: &str, remapping: &str) -> Option<String> {
+    #[test_case("", "" => Some("src/dependencies/openzeppelin/IBeacon.sol".into()))]
+    #[test_case("IERC1967", "" => None)]
+    #[test_case("", "lib/x/A.sol" => Some("src/dependencies/openzeppelin/IBeacon.sol".into()))]
+    #[test_case("", "src/dependencies/openzeppelin/IBeacon.sol" => None)]
+    fn source_match(missing: &str, changed: &str) -> Option<String> {
         let fixture = |name| {
             let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
             serde_json::from_str::<Value>(&fs::read_to_string(path).unwrap()).unwrap()
         };
         let (mut contract, tree) = (fixture("contract.json"), fixture("tree.json"));
-        contract["compilation"]["compilerSettings"]["remappings"] = json!([remapping]);
-        if !dependency.is_empty() {
-            contract["sources"][dependency] = json!({ "content": "differs" });
+        if !changed.is_empty() {
+            contract["sources"][changed] = json!({ "content": "differs" });
         }
         let blobs = tree["tree"].as_array().unwrap().iter();
         let blobs = blobs

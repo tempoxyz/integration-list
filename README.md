@@ -57,7 +57,7 @@ source = { repo = "https://github.com/example/protocol", rev = "0123456789abcdef
   website, reduced to `https://<host>`, only if GitHub verified the organization.
 - **Source** must be owned by `github`, and `rev` must be on its default branch. An address
   links to it when every verified file on [contracts.tempo.xyz](https://contracts.tempo.xyz)
-  outside `lib/`, `node_modules/` and remapped paths equals the file at `rev`.
+  outside `lib/` and `node_modules/` equals the file at `rev`.
   EIP-1967 proxies compare their implementation.
 
 For outside PRs, CI also reports whether the author merged a PR in the organization's
