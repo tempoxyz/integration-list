@@ -15,6 +15,7 @@ const ADDRESS: &str = "0xABababababababababababababababababababab";
 const LABEL: &str = "[addresses.mainnet]\n'0xABababababababababababababababababababab'='Pool'\n";
 const BUNDLE: &str = "ghcr.io/tempoxyz/tempo-integration@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const MANIFEST_PATH: &str = "protocols/example/manifest.toml";
+const LISTING: &str = "display_name='Example Pool'\nsource={repo='https://github.com/example/protocol',rev='8123456789abcdef0123456789abcdef01234567'}\n";
 
 fn forge() -> String {
     format!("{HEADER}[forge]\n{SOURCE}profile = \"default\"\ngas = true\n")
@@ -129,6 +130,25 @@ fn rejects_invalid_fields(fields: &str, expected: &str) {
 fn rejects_invalid_registration(from: &str, to: &str, expected: &str) {
     let text = format!("{HEADER}{LABEL}").replace(from, to);
     failure(validate(&fixture(&text)), expected);
+}
+
+fn listing() -> String {
+    format!("{HEADER}{LISTING}{LABEL}")
+}
+
+#[test]
+fn accepts_listing_metadata() {
+    assert_eq!(
+        success(validate(&fixture(&listing()))),
+        "Validated 1 protocols\n"
+    );
+}
+
+#[test_case("Example Pool", "Pool ", "invalid display_name")]
+#[test_case("protocol'", "protocol',status='matched'", "unknown field")]
+#[test_case("display_name", "repo='x'\ndisplay_name", "unknown field")]
+fn rejects_invalid_listing(from: &str, to: &str, expected: &str) {
+    failure(validate(&fixture(&listing().replace(from, to))), expected);
 }
 
 #[test_case("github.com", "github.com.evil", "invalid repo")]
