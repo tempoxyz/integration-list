@@ -1,6 +1,8 @@
+mod checks;
 mod lane;
 mod manifest;
 
+use checks::{Author, Checks};
 use clap::Parser;
 use eyre::{OptionExt, Result, WrapErr, ensure};
 use lane::Check;
@@ -24,12 +26,23 @@ enum Cli {
     Validate {
         #[arg(default_value = ".")]
         root: PathBuf,
+        /// Print identity, website and source checks using read-only network requests.
+        #[arg(long)]
+        online: bool,
     },
     /// Check a non-member PR against this checkout using git diff --name-only -z on stdin.
     Review {
         proposed: PathBuf,
         #[arg(long)]
         author: String,
+        /// Also print the author's identity, website and source checks.
+        #[arg(long)]
+        online: bool,
+    },
+    /// Write registry.json with the explorer listing of every protocol.
+    Publish {
+        #[arg(long, default_value = "dist")]
+        out: PathBuf,
     },
     /// Emit the GitHub Actions matrix and gas snapshot list.
     Plan {
@@ -52,8 +65,22 @@ struct Lane<'a> {
 
 fn main() -> Result<ExitCode> {
     match Cli::parse() {
-        Cli::Validate { root } => println!("Validated {} protocols", registry(&root)?.len()),
-        Cli::Review { proposed, author } => {
+        Cli::Validate { root, online } => {
+            let entries = registry(&root)?;
+            if online {
+                let mut checks = Checks::new()?;
+                for entry in &entries {
+                    checks::print(&entry.name, &checks.project(entry, Author::Tempo));
+                }
+            }
+            println!("Validated {} protocols", entries.len());
+        }
+        Cli::Publish { out } => checks::publish(&registry(Path::new("."))?, &out)?,
+        Cli::Review {
+            proposed,
+            author,
+            online,
+        } => {
             let proposed = registry(&proposed)?;
             let changed = io::read_to_string(io::stdin())?;
             let base = registry(Path::new("."))?;
@@ -90,6 +117,11 @@ fn main() -> Result<ExitCode> {
                     .any(|owner| owner.eq_ignore_ascii_case(&author))),
                 "author does not own this entry"
             );
+            if online {
+                let login = author.trim_start_matches('@');
+                let project = Checks::new()?.project(proposed, Author::Login(login));
+                checks::print(name, &project);
+            }
         }
         Cli::Plan { check, forks } => {
             if let [baseline, candidate] = forks.as_slice() {

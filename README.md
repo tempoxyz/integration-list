@@ -39,8 +39,84 @@ Anyone can propose a new project. For updates, CI checks external PR authors
 against the **merged** `owners` list. An owner may change their project's manifest
 and README, including contracts, tests and owners. This grants no repository permissions.
 
-[Tempo code owners](.github/CODEOWNERS) review registry changes. Tempo members
-can update any project, set release tiers and reserve advisory pilots with `owners = []`.
+[Tempo code owners](.github/CODEOWNERS) review registry changes. From branches in this repository,
+Tempo members can update any project, set release tiers and reserve advisory pilots with `owners = []`.
+
+### Explorer listing
+
+Add optional metadata for the project page and source links.
+
+```toml
+display_name = "Example Protocol"
+category = "lending"
+github = ["example"]
+source = { repo = "https://github.com/example/protocol", rev = "0123456789abcdef0123456789abcdef01234567" }
+
+[sources.mainnet]
+"0x2222222222222222222222222222222222222222" = { repo = "https://github.com/example/oracle", rev = "89abcdef0123456789abcdef0123456789abcdef" }
+```
+
+- **Display name** follows the label rules and defaults to the project name.
+- **Category** is `lending`, `dex`, `bridge`, `payments`, `stablecoin`, `oracle`, `infrastructure` or `other` (default).
+- **GitHub** lists up to four lowercase organization or user logins that own the project.
+- **Source** applies to every address. A `[sources.<network>]` entry overrides it for one
+  registered address. Each repository must belong to a `github` account.
+- Status, website and verification are computed, so manifests cannot set them.
+
+CI checks listings with read-only requests and never fails a PR over them. Errors count as unverified.
+
+- **Identity** applies to outside PRs that change a project with `github`. For any listed account,
+  the author must have merged one of its PRs in the last 12 months, be a public member, or have last
+  changed `.tempo/integration.toml` with `name = "<project>"` on the default branch of its `.github`
+  repository or a repository the manifest links. Otherwise CI reports an unverified identity and code
+  owners review as usual. Tempo members and pilots skip this check.
+- **Website** is the blog of the first listed organization that GitHub verified, reduced to
+  `https://<host>`. Projects with an unverified identity get none.
+- **Source** requires `rev` in the history of a branch or tag of `repo` itself, not only of a fork.
+  Each file of the contract verified on [contracts.tempo.xyz](https://contracts.tempo.xyz) must equal the
+  file at `rev`, with submodules at their recorded commits. EIP-1967 proxies use their implementation.
+  `partial` means only files under `lib/`, `node_modules/` or submodules differ.
+
+Run `cargo run --locked -- validate --online` to print these checks. Set `GH_TOKEN` for the merged PR check.
+
+The [publish workflow](.github/workflows/publish.yml) serves `registry.json` on GitHub Pages after each
+merge and nightly, judging identity by the author of the PR that last changed each manifest. A listing
+loses its website or source once a check stops holding. Optional fields are omitted and addresses are lowercase.
+
+```json
+{
+  "version": 1,
+  "generated_at": "2026-01-01T00:00:00Z",
+  "registry_commit": "<sha>",
+  "projects": {
+    "example": {
+      "display_name": "Example Protocol",
+      "category": "lending",
+      "website": "https://example.com",
+      "github": ["example"],
+      "identity": "verified",
+      "networks": {
+        "mainnet": {
+          "0x1111111111111111111111111111111111111111": {
+            "label": "Example Pool",
+            "source": {
+              "repo": "https://github.com/example/protocol",
+              "rev": "0123456789abcdef0123456789abcdef01234567",
+              "path": "src/Pool.sol",
+              "status": "matched",
+              "implementation": "0x3333333333333333333333333333333333333333"
+            },
+            "sourcify_match": "exact_match"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+`identity` is `verified`, `unverified` or `tempo`. `status` is `matched` or `partial`.
+`implementation` appears for proxies and `sourcify_match` is `exact_match` or `match` for verified contracts.
 
 ## Optional checks
 
@@ -166,11 +242,11 @@ These scripts also need [Foundry](https://getfoundry.sh)'s `cast`.
    Add setup calls for missing prerequisites, such as approvals or halted markets.
 3. `replay_flow <block> <jq condition> <calls…>` takes calls built by `synthetic_call <from> <to> <signature> <args…>`.
 
-`replay_flow` runs the flow on mainnet at the pinned block and requires every call to
-succeed and the condition to hold. Choose a condition that proves the state changed.
+`replay_flow` runs the flow on mainnet one second after the pinned block and requires every
+call to succeed and the condition to hold. Choose a condition that proves the state changed.
 It then seeds local nodes with every account and slot the flow reads. Each fork must
-reproduce the mainnet outcomes, and the fork active on mainnet must also reproduce its
-gas. Set `FORKS` to choose the other forks. [Aave's supply](tests/aave/supply.sh) is the reference case.
+reproduce the mainnet outcomes, and the fork active on mainnet at that time must also
+reproduce its gas. Set `FORKS` to choose the other forks. [Aave's supply](tests/aave/supply.sh) is the reference case.
 
 ## Private CI
 
@@ -188,8 +264,8 @@ Check out your manifest on a disposable GitHub-hosted Ubuntu runner. Pin the
 For scripts, use `check: script` and replace `hardfork` with `bundle`.
 Set `compat: true` for a PR bundle. The default requires a release bundle.
 For private source, point `checkout` (CLI `--checkout`) at a local repository
-whose HEAD matches `rev`. Vendor dependencies in that commit. Git archives exclude
-untracked files and submodule contents. Private runs never affect releases.
+whose HEAD matches `rev`, with submodules checked out at their recorded commits. The run
+exports tracked files and submodules, not untracked files. Private runs never affect releases.
 
 ## Maintainers
 
