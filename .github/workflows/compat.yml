@@ -43,7 +43,8 @@ jobs:
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           git fetch --no-tags --filter=tree:0 origin "$GITHUB_SHA"
           git rev-list --first-parent "$GITHUB_SHA" | grep -Fx "$SHA"
-          git checkout -q --detach "$SHA"
+          git checkout -q --detach "$GITHUB_SHA"
+          git restore --source="$SHA" -- protocols/
       - id: registry
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
