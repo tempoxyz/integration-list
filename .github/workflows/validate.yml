@@ -20,8 +20,9 @@ jobs:
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+      # Fork PRs get the outside review, so code changes always come from branches the harness tests.
       - name: Check Tempo membership
-        if: github.repository_owner == 'tempoxyz'
+        if: github.repository_owner == 'tempoxyz' && github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
           AUTHOR_ID: ${{ github.event.pull_request.user.id }}
