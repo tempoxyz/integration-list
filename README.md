@@ -42,6 +42,31 @@ and README, including contracts, tests and owners. This grants no repository per
 [Tempo code owners](.github/CODEOWNERS) review registry changes. From branches in this repository,
 Tempo members can update any project, set release tiers and reserve advisory pilots with `owners = []`.
 
+### Explorer listing
+
+Optional metadata adds a project page and source links.
+
+```toml
+display_name = "Example Protocol"
+source = { repo = "https://github.com/example/protocol", rev = "0123456789abcdef0123456789abcdef01234567" }
+```
+
+- **Display name** follows the label rules and defaults to the name.
+- **Source** `rev` must be on the repository's default branch. An address links to it when
+  every verified file on [contracts.tempo.xyz](https://contracts.tempo.xyz) outside `lib/`
+  and `node_modules/` equals the file at `rev`. An EIP-1967 proxy and its implementation
+  must both match. A proxy whose main file is under `lib/` gets no link.
+- **Repository** links the project to `source.repo` when at least one address links to it.
+
+For outside PRs, CI also reports whether the author is a public member of the account that
+owns `source.repo` or merged a PR in its repositories in the last year. Code owners use it when reviewing.
+Run `cargo run --locked -- validate --online` to print these checks.
+
+The [publish workflow](.github/workflows/publish.yml) serves `registry.json` on GitHub Pages
+after each merge and nightly, keeping the last copy if a check cannot run. Each project has
+`display_name`, `repo` and `networks.<network>.<address>` with a `label` and an
+optional `source` of `repo`, `rev` and `path`. Absent checks omit their fields.
+
 ## Optional checks
 
 Append any combination of these sections, with or without labels. For public
