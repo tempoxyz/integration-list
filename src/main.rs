@@ -25,7 +25,7 @@ enum Cli {
     Validate {
         #[arg(default_value = ".")]
         root: PathBuf,
-        /// Print website and source checks using read-only network requests.
+        /// Print source checks using read-only network requests.
         #[arg(long)]
         online: bool,
     },
@@ -34,7 +34,7 @@ enum Cli {
         proposed: PathBuf,
         #[arg(long)]
         author: String,
-        /// Also print the author's identity, website and source checks.
+        /// Also print the author's identity and source checks.
         #[arg(long)]
         online: bool,
     },

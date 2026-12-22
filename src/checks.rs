@@ -1,6 +1,6 @@
 //! Explorer listing checks. Requests are read-only and any failure leaves a listing unverified.
 
-use crate::manifest::{Chain, Manifest, Source, ensure_matches, full_match};
+use crate::manifest::{Chain, Manifest, Source, full_match};
 use eyre::{Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -24,7 +24,7 @@ const IMPLEMENTATION_SLOT: &str =
 struct Project<'a> {
     display_name: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    website: Option<String>,
+    repo: Option<&'a str>,
     networks: BTreeMap<Chain, BTreeMap<String, Address<'a>>>,
 }
 
@@ -74,6 +74,7 @@ impl Checks {
             .filter(|s| self.on_default_branch(s))
             .and_then(|s| self.tree(s));
         let mut networks = BTreeMap::new();
+        let mut linked = false;
         for (&chain, labels) in entry.addresses.iter().flatten() {
             let mut addresses = BTreeMap::new();
             for (address, label) in labels {
@@ -85,13 +86,15 @@ impl Checks {
                         path: self.matched_path(chain, &address, tree)?,
                     })
                 });
+                linked |= source.is_some();
                 addresses.insert(address, Address { label, source });
             }
             networks.insert(chain, addresses);
         }
         Project {
             display_name: entry.display_name.as_deref().unwrap_or(&entry.name),
-            website: source.and_then(|s| self.website(owner(s))),
+            // Link the repository only when one of the project's addresses links to it.
+            repo: source.filter(|_| linked).map(|s| s.repo.as_str()),
             networks,
         }
     }
@@ -125,15 +128,6 @@ impl Checks {
         Some(prs.iter().any(|pr| {
             pr["mergedBy"]["login"] == login && pr["mergedAt"].as_str() >= Some(since.as_str())
         }))
-    }
-
-    /// Blog of the account if GitHub verified it.
-    fn website(&self, org: &str) -> Option<String> {
-        let org = self.api(&format!("/orgs/{org}"))?;
-        if org["is_verified"] != true {
-            return None;
-        }
-        website_url(org["blog"].as_str()?).ok()
     }
 
     /// Whether `rev` is in the history of the default branch. GitHub also serves fork
@@ -270,15 +264,17 @@ pub(crate) fn summarize<'a>(
     let checks = Checks::new(Some(Duration::from_secs(3 * 60)))?;
     for entry in entries {
         let project = checks.project(entry);
-        let website = project.website.as_deref().unwrap_or("none");
         let identity = match (author, entry.source.as_ref()) {
             (Some(login), Some(source)) if checks.vouches(owner(source), login) => {
-                ", identity verified"
+                ": identity verified"
             }
-            (Some(_), _) => ", identity unverified",
+            (Some(_), _) => ": identity unverified",
             _ => "",
         };
-        println!("{}: website {website}{identity}", entry.name);
+        println!("{}{identity}", entry.name);
+        if let Some(repo) = project.repo {
+            println!("  repo {repo}");
+        }
         for (chain, addresses) in &project.networks {
             for (address, entry) in addresses {
                 let source = entry.source.as_ref().map(|source| source.path.as_str());
@@ -352,26 +348,6 @@ fn network(chain: Chain) -> (u32, &'static str) {
     }
 }
 
-/// Reduce a profile blog to `https://<host>`, rejecting other schemes, IPs and localhost.
-fn website_url(blog: &str) -> Result<String> {
-    let blog = blog.trim().to_ascii_lowercase();
-    let rest = blog
-        .strip_prefix("https://")
-        .or_else(|| blog.strip_prefix("http://"));
-    let host = rest
-        .unwrap_or(&blog)
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default();
-    ensure_matches!(
-        host,
-        r"([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",
-        "website"
-    );
-    ensure!(!host.ends_with(".localhost"), "invalid website");
-    Ok(format!("https://{host}"))
-}
-
 /// Account that owns the source repository.
 fn owner(source: &Source) -> &str {
     repo_path(&source.repo)
@@ -389,20 +365,6 @@ fn repo_path(url: &str) -> &str {
 mod tests {
     use super::*;
     use test_case::test_case;
-
-    #[test_case("http://Aave.com" => Some("https://aave.com".into()))]
-    #[test_case("example.org/team?x#y" => Some("https://example.org".into()))]
-    #[test_case("ftp://example.org" => None)]
-    #[test_case("javascript:alert(1)" => None)]
-    #[test_case("https://127.0.0.1" => None)]
-    #[test_case("https://[::1]" => None)]
-    #[test_case("http://localhost" => None)]
-    #[test_case("https://app.localhost" => None)]
-    #[test_case("https://user@example.org" => None)]
-    #[test_case("" => None)]
-    fn websites(blog: &str) -> Option<String> {
-        website_url(blog).ok()
-    }
 
     // Recorded from contracts.tempo.xyz and the GitHub trees API for aave/aave-v4.
     #[test_case("", "" => Some("src/dependencies/openzeppelin/IBeacon.sol".into()))]

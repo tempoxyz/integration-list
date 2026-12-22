@@ -146,7 +146,7 @@ fn accepts_listing_metadata() {
 
 #[test_case("Example Pool", "Pool ", "invalid display_name")]
 #[test_case("protocol'", "protocol',status='matched'", "unknown field")]
-#[test_case("display_name", "website='x'\ndisplay_name", "unknown field")]
+#[test_case("display_name", "repo='x'\ndisplay_name", "unknown field")]
 fn rejects_invalid_listing(from: &str, to: &str, expected: &str) {
     failure(validate(&fixture(&listing().replace(from, to))), expected);
 }
