@@ -1,0 +1,9 @@
+name = "relay"
+owners = []
+tier = "advisory"
+display_name = "Relay"
+source = { repo = "https://github.com/relayprotocol/relay-periphery", rev = "f83bb913bf93b1122edeff141c74216672c4a6d4" }
+
+[addresses.mainnet]
+"0x0729e2a4716d9f7dd17858d5d504426d228697f7" = "Relay Router"
+"0x5567954cd026cebfe486062cb75848e0f1c12e58" = "Relay Approval Proxy"
