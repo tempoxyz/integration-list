@@ -143,6 +143,13 @@ impl Manifest {
         ensure!(entry.source.len() <= MAX_SOURCES, "too many sources");
         for source in &entry.source {
             check_source(&source.repo, &source.rev)?;
+            if let Some(path) = &source.path {
+                ensure_matches!(
+                    path,
+                    r"[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*",
+                    "path"
+                );
+            }
         }
         if let Some(forge) = &entry.forge {
             check_source(&forge.repo, &forge.rev)?;
@@ -215,6 +222,8 @@ pub(crate) enum Chain {
 pub(crate) struct Source {
     pub repo: String,
     pub rev: String,
+    /// Directory the contracts were built from, for monorepos.
+    pub path: Option<String>,
 }
 
 fn one_or_many<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<Source>, D::Error> {
