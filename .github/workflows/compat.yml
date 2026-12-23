@@ -1,6 +1,9 @@
 name: Compatibility
-run-name: Registry ${{ inputs.registry }} · ${{ inputs.check }} compatibility for ${{ inputs.candidate }}
+run-name: Registry ${{ inputs.registry || github.sha }} · ${{ inputs.check || 'forge' }} compatibility for ${{ inputs.candidate || 'the newest Forge hardfork' }}
 on:
+  # Nightly Forge tests and gas comparison between the two newest pinned hardforks.
+  schedule:
+    - cron: "0 4 * * *"
   workflow_dispatch:
     inputs:
       check:
@@ -38,12 +41,14 @@ jobs:
     outputs:
       lanes: ${{ steps.registry.outputs.lanes }}
       gas: ${{ steps.registry.outputs.gas }}
+      baseline: ${{ steps.registry.outputs.baseline }}
+      candidate: ${{ steps.registry.outputs.candidate }}
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
       - name: Fetch pinned public registry
         env:
-          SHA: ${{ inputs.registry }}
+          SHA: ${{ inputs.registry || github.sha }}
         run: |
           [[ $GITHUB_REF == refs/heads/main && $SHA =~ ^[0-9a-f]{40}$ ]] || exit 1
           git init -q
@@ -55,10 +60,15 @@ jobs:
       - id: registry
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
-          CHECK: ${{ inputs.check }}
+          CHECK: ${{ inputs.check || 'forge' }}
           BASELINE: ${{ inputs.baseline }}
           CANDIDATE: ${{ inputs.candidate }}
         run: |
+          if [[ -z $CANDIDATE ]]; then
+            read -r BASELINE CANDIDATE < <(grep '^hardforks' harness/forge.toml | grep -o 'T[0-9]*' | tail -2 | xargs)
+          fi
+          echo "baseline=$BASELINE" >> "$GITHUB_OUTPUT"
+          echo "candidate=$CANDIDATE" >> "$GITHUB_OUTPUT"
           args=(--check "$CHECK")
           if [[ $CHECK == forge ]]; then args+=(--forks "$BASELINE" "$CANDIDATE"); fi
           cargo run --locked -- plan "${args[@]}" >> "$GITHUB_OUTPUT"
@@ -94,7 +104,7 @@ jobs:
         env:
           CHECK: ${{ matrix.check }}
           PROTOCOL: ${{ matrix.protocol }}
-          TARGET: ${{ inputs[matrix.lane] }}
+          TARGET: ${{ needs.plan.outputs[matrix.lane] }}
           COMPAT: ${{ inputs.compat && matrix.lane == 'candidate' && matrix.check == 'script' }}
         run: |
           chmod +x target/debug/tempo-integration
@@ -137,6 +147,9 @@ jobs:
       - name: Report gas changes
         env:
           PROTOCOL: ${{ matrix.protocol }}
+          BASELINE: ${{ needs.plan.outputs.baseline }}
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          THRESHOLD: "2"
         run: |
           echo "### $PROTOCOL gas changes" >> "$GITHUB_STEP_SUMMARY"
           baseline="gas-$PROTOCOL-baseline/gas.txt"
@@ -145,9 +158,34 @@ jobs:
             echo "Comparison unavailable. Check both Forge runs." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          diff -u "$baseline" "$candidate" > gas.diff || test $? = 1
-          if test -s gas.diff; then
-            head -c 100000 gas.diff | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
-          else
+          # Rows are name<TAB>gas. Flag changes of at least THRESHOLD percent.
+          awk -F '\t' -v threshold="$THRESHOLD" '
+            function row(name, from, to, change) {
+              gsub(/[|<>]/, "", name)
+              printf "| %s | %s | %s | %s |\n", name, from, to, change
+            }
+            NR == FNR { base[$1] = $2; next }
+            { head[$1] = $2 }
+            END {
+              for (name in base) if (!(name in head)) row(name, base[name], "", "removed")
+              for (name in head) {
+                if (!(name in base)) row(name, "", head[name], "added")
+                else if (head[name] != base[name]) {
+                  pct = 100 * (head[name] - base[name]) / (base[name] ? base[name] : 1)
+                  row(name, base[name], head[name], sprintf("%+.2f%%%s", pct, (pct >= threshold || -pct >= threshold) ? " ⚠️" : ""))
+                }
+              }
+            }' "$baseline" "$candidate" | sort > gas.md
+          if [[ ! -s gas.md ]]; then
             echo "No changes" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "| Flow | $BASELINE | $CANDIDATE | Change |"
+            echo "| --- | --: | --: | --: |"
+            head -n 500 gas.md
+          } >> "$GITHUB_STEP_SUMMARY"
+          flagged=$(grep -c '⚠️' gas.md || true)
+          if ((flagged)); then
+            echo "::warning title=$PROTOCOL gas::$flagged flows changed by at least $THRESHOLD%"
           fi

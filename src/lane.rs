@@ -3,7 +3,7 @@ use clap::{Args, ValueEnum};
 use eyre::{OptionExt, Result, WrapErr, bail, ensure};
 use serde::Deserialize;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, Permissions},
     io::{self, BufRead, BufReader, Read, Seek, Write},
     os::unix::fs::PermissionsExt,
@@ -91,12 +91,12 @@ impl Run {
                 let image = forge_image(&[fork])?;
                 pull(&image)?;
                 let profile = spec.profile.as_deref().unwrap_or("default");
-                let mode = if spec.gas { "snapshot" } else { "test" };
+                let gas = spec.gas.as_deref().unwrap_or_default();
                 configure_lane(&image, "forge", fork);
                 docker
-                    .args([&spec.repo, &spec.rev, profile, mode])
+                    .args([&spec.repo, &spec.rev, profile, gas])
                     .arg(spec.libraries.join(","));
-                (&spec.rev, spec.gas)
+                (&spec.rev, spec.gas.is_some())
             }
             Check::Script => {
                 let spec = entry.script.as_ref().ok_or_eyre("no script check")?;
@@ -185,12 +185,50 @@ impl Run {
         }
         ensure!(status.success(), "lane setup failed with {status}");
         if gas {
-            let snapshot = dir.join("snapshot");
-            check_output(&snapshot, MAX_SNAPSHOT_BYTES).wrap_err("invalid gas snapshot")?;
-            fs::copy(snapshot, "gas.txt").wrap_err("saving gas snapshot")?;
+            let table = gas_table(&dir).wrap_err("invalid gas snapshot")?;
+            fs::write("gas.txt", table).wrap_err("saving gas snapshot")?;
         }
         Ok(ExitCode::SUCCESS)
     }
+}
+
+/// Write `name<TAB>gas` rows from `vm.snapshotGas` groups, or from `forge snapshot` totals
+/// when the protocol records none. Fuzz tests use the median.
+fn gas_table(dir: &Path) -> Result<String> {
+    let mut rows = BTreeMap::new();
+    let named = dir.join("snapshots");
+    if named.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+        let mut bytes = 0;
+        for entry in fs::read_dir(named)? {
+            let path = entry?.path();
+            check_output(&path, MAX_SNAPSHOT_BYTES)?;
+            let text = fs::read(&path)?;
+            bytes += text.len() as u64;
+            ensure!(bytes <= MAX_SNAPSHOT_BYTES, "gas snapshots too large");
+            let group = path
+                .file_stem()
+                .ok_or_eyre("unnamed group")?
+                .to_string_lossy();
+            let values: BTreeMap<String, String> = serde_json::from_slice(&text)?;
+            for (name, gas) in values {
+                rows.insert(format!("{group}.{name}"), gas.parse::<u64>()?);
+            }
+        }
+    }
+    if rows.is_empty() {
+        let snapshot = dir.join("snapshot");
+        check_output(&snapshot, MAX_SNAPSHOT_BYTES)?;
+        for line in fs::read_to_string(snapshot)?.lines() {
+            let (name, stats) = line.rsplit_once(" (").ok_or_eyre("invalid row")?;
+            let (_, gas) = stats.rsplit_once(": ").ok_or_eyre("invalid row")?;
+            rows.insert(name.to_owned(), gas.trim_end_matches(')').parse()?);
+        }
+    }
+    ensure!(!rows.is_empty(), "empty gas snapshot");
+    Ok(rows
+        .iter()
+        .map(|(name, gas)| format!("{}\t{gas}\n", name.replace(['\t', '\n', '\r'], " ")))
+        .collect())
 }
 
 #[derive(Deserialize)]

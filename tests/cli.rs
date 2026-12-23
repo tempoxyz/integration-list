@@ -18,7 +18,7 @@ const MANIFEST_PATH: &str = "protocols/example/manifest.toml";
 const LISTING: &str = "display_name='Example Pool'\nsource={repo='https://github.com/example/protocol',rev='8123456789abcdef0123456789abcdef01234567'}\n";
 
 fn forge() -> String {
-    format!("{HEADER}[forge]\n{SOURCE}profile = \"default\"\ngas = true\n")
+    format!("{HEADER}[forge]\n{SOURCE}profile = \"default\"\ngas = \"gas\"\n")
 }
 
 fn cli(root: &Path) -> Command {
@@ -160,13 +160,14 @@ fn rejects_invalid_listing(from: &str, to: &str, expected: &str) {
 #[test_case("rev = \"8", "rev = \"", "invalid rev")]
 #[test_case("default", "x;echo", "invalid profile")]
 #[test_case(
-    "gas = true",
+    "gas = \"gas\"",
     "libraries = ['src/Lib.sol:Lib:0x1234']",
     "invalid library"
 )]
-#[test_case("gas = true", "libraries = ['--ffi']", "invalid library")]
-#[test_case("gas = true", "gas = 'yes'", "invalid type")]
-#[test_case("gas = true", "extra = true", "unknown field")]
+#[test_case("gas = \"gas\"", "libraries = ['--ffi']", "invalid library")]
+#[test_case("gas = \"gas\"", "gas = true", "invalid type")]
+#[test_case("gas = \"gas\"", "gas = 'x;y'", "invalid profile")]
+#[test_case("gas = \"gas\"", "extra = true", "unknown field")]
 #[test_case(
     "owners=['@example']",
     "owners=[]\ntier='blocking'",
@@ -453,7 +454,7 @@ case "$1" in
     fi
     test "$1" = forge
     case "$image" in ghcr.io/foundry-rs/foundry@sha256:*) ;; *) exit 1 ;; esac
-    test "$6" = snapshot
+    test "$6" = gas
     test "$7" = "$EXPECTED_LIBRARIES"
     printf '{"suite":{"test_results":{"test()":{"status":"%s"}}}}' "${TEST_STATUS:-Success}" > "$results/tests.json"
     if test -n "${REPORT_PADDING:-}"; then
@@ -463,7 +464,10 @@ case "$1" in
     echo '##[error]legacy'
     echo '::error::protocol'
     printf '\r::notice::test\n' >&2
-    if test -n "${SYMLINK_SNAPSHOT:-}"; then ln -s /etc/passwd "$results/snapshot"; else echo gas > "$results/snapshot"; fi ;;
+    if test -n "${NAMED:-}"; then mkdir "$results/snapshots"; echo '{"add":"91610"}' > "$results/snapshots/Hub.json"; fi
+    if test -n "${SYMLINK_SNAPSHOT:-}"; then ln -s /etc/passwd "$results/snapshot"; else
+        printf 'C:test() (gas: 7)\nC:fuzz(uint256) (runs: 256, μ: 9, ~: 8)\n' > "$results/snapshot"
+    fi ;;
 esac"#,
     );
     failure(
@@ -558,5 +562,13 @@ esac"#,
             .unwrap(),
     );
     assert!(logs.ends_with("| # #[error]legacy\n| ::error::protocol\n| ::notice::test\n"));
-    assert_eq!(fs::read_to_string(root.join("gas.txt")).unwrap(), "gas\n");
+    assert_eq!(
+        fs::read_to_string(root.join("gas.txt")).unwrap(),
+        "C:fuzz(uint256)\t8\nC:test()\t7\n"
+    );
+    success(forge("T15").env("NAMED", "1").output().unwrap());
+    assert_eq!(
+        fs::read_to_string(root.join("gas.txt")).unwrap(),
+        "Hub.add\t91610\n"
+    );
 }

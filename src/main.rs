@@ -149,7 +149,7 @@ fn main() -> Result<ExitCode> {
                     .filter(|_| check != Some(Check::Script))
                 {
                     add("forge");
-                    if forge.gas {
+                    if forge.gas.is_some() {
                         gas.push(protocol);
                     }
                 }
