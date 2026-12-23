@@ -69,32 +69,40 @@ impl Checks {
     }
 
     fn project<'a>(&self, entry: &'a Manifest) -> Project<'a> {
-        let source = entry.source.as_ref();
-        let tree = source
+        let trees: Vec<_> = entry
+            .source
+            .iter()
             .filter(|s| self.on_default_branch(s))
-            .and_then(|s| self.tree(s));
+            .filter_map(|s| Some((s, self.tree(s)?)))
+            .collect();
         let mut networks = BTreeMap::new();
-        let mut linked = false;
+        let mut linked = Vec::new();
         for (&chain, labels) in entry.addresses.iter().flatten() {
             let mut addresses = BTreeMap::new();
             for (address, label) in labels {
                 let address = address.to_ascii_lowercase();
-                let source = source.zip(tree.as_ref()).and_then(|(source, tree)| {
-                    Some(SourceMatch {
-                        repo: &source.repo,
-                        rev: &source.rev,
-                        path: self.matched_path(chain, &address, tree)?,
-                    })
-                });
-                linked |= source.is_some();
+                let source = self
+                    .matched_path(chain, &address, &trees)
+                    .map(|(source, path)| {
+                        linked.push(source.repo.as_str());
+                        SourceMatch {
+                            repo: &source.repo,
+                            rev: &source.rev,
+                            path,
+                        }
+                    });
                 addresses.insert(address, Address { label, source });
             }
             networks.insert(chain, addresses);
         }
         Project {
             display_name: entry.display_name.as_deref().unwrap_or(&entry.name),
-            // Link the repository only when one of the project's addresses links to it.
-            repo: source.filter(|_| linked).map(|s| s.repo.as_str()),
+            // Link the first repository that one of the project's addresses links to.
+            repo: entry
+                .source
+                .iter()
+                .map(|s| s.repo.as_str())
+                .find(|repo| linked.contains(repo)),
             networks,
         }
     }
@@ -156,25 +164,37 @@ impl Checks {
             .collect()
     }
 
-    /// Main contract path when the verified contract was built from the tree. An EIP-1967
-    /// proxy and its implementation must both match, and the path is the implementation's.
-    fn matched_path(
+    /// First source and main contract path whose tree the verified contract was built from.
+    /// An EIP-1967 proxy and its implementation must both match the same tree, and the path
+    /// is the implementation's.
+    fn matched_path<'s>(
         &self,
         chain: Chain,
         address: &str,
-        tree: &HashMap<String, String>,
-    ) -> Option<String> {
+        trees: &[(&'s Source, HashMap<String, String>)],
+    ) -> Option<(&'s Source, String)> {
+        if trees.is_empty() {
+            return None;
+        }
         let target = self.implementation(chain, address)?;
         let id = network(chain).0;
-        let matched = |address: &str| {
+        let contract = |address: &str| {
             let url =
                 format!("{CONTRACTS}/{id}/{address}?fields=sources,compilation.fullyQualifiedName");
-            matched_path(&self.json(&url, None)?, tree)
+            self.json(&url, None)
         };
-        if target.is_some() {
-            matched(address)?;
-        }
-        matched(target.as_deref().unwrap_or(address))
+        let proxy = match target {
+            Some(_) => Some(contract(address)?),
+            None => None,
+        };
+        let contract = contract(target.as_deref().unwrap_or(address))?;
+        trees.iter().find_map(|(source, tree)| {
+            proxy
+                .as_ref()
+                .is_none_or(|p| matched_path(p, tree).is_some())
+                .then_some(())?;
+            Some((*source, matched_path(&contract, tree)?))
+        })
     }
 
     /// EIP-1967 implementation, or `None` inside when the address is not a proxy.
@@ -264,7 +284,7 @@ pub(crate) fn summarize<'a>(
     let checks = Checks::new(Some(Duration::from_secs(3 * 60)))?;
     for entry in entries {
         let project = checks.project(entry);
-        let identity = match (author, entry.source.as_ref()) {
+        let identity = match (author, entry.source.first()) {
             (Some(login), Some(source)) if checks.vouches(owner(source), login) => {
                 ": identity verified"
             }
