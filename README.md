@@ -1,9 +1,10 @@
 # Tempo integration registry
 
-Register contract addresses for the Tempo explorer, test your protocol against
-Tempo upgrades, or do both. **Labels alone require no tests or source repository.**
+List your protocol's Tempo contracts to get labels, a project page and verified source links
+in the [Tempo explorer](https://explore.tempo.xyz), and test them against upcoming Tempo
+upgrades. **Labels alone require no tests or source repository.**
 
-[Register a project](#register-a-project) · [Add checks](#optional-checks) · [Run locally](#run-locally) · [Private CI](#private-ci) · [Maintainers](#maintainers)
+[Register a project](#register-a-project) · [Explorer listing](#explorer-listing) · [Add checks](#optional-checks) · [Run locally](#run-locally) · [Private CI](#private-ci) · [Maintainers](#maintainers)
 
 ## Register a project
 
@@ -242,3 +243,7 @@ exports tracked files and submodules, not untracked files. Private runs never af
   Verify `tempo-evm` in the release's `Cargo.lock`. Update the index digest and
   supported forks in [harness/forge.toml](harness/forge.toml), then rebuild and test both forks.
   The nightly Forge comparison uses the last two forks listed there.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
