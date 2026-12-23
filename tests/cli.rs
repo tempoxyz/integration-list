@@ -136,16 +136,18 @@ fn listing() -> String {
     format!("{HEADER}{LISTING}{LABEL}")
 }
 
-#[test]
-fn accepts_listing_metadata() {
+#[test_case("={", "'}")]
+#[test_case("=[{", "'}]")]
+fn accepts_listing_metadata(open: &str, close: &str) {
+    let text = listing().replace("={", open).replace("'}", close);
     assert_eq!(
-        success(validate(&fixture(&listing()))),
+        success(validate(&fixture(&text))),
         "Validated 1 protocols\n"
     );
 }
 
 #[test_case("Example Pool", "Pool ", "invalid display_name")]
-#[test_case("protocol'", "protocol',status='matched'", "unknown field")]
+#[test_case("protocol'", "protocol',status='matched'", "untagged enum")]
 #[test_case("display_name", "repo='x'\ndisplay_name", "unknown field")]
 fn rejects_invalid_listing(from: &str, to: &str, expected: &str) {
     failure(validate(&fixture(&listing().replace(from, to))), expected);
