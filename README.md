@@ -62,7 +62,8 @@ For outside PRs, CI also reports whether the author is a public member of the ac
 owns `source.repo` or merged a PR in its repositories in the last year. Code owners use it when reviewing.
 Run `cargo run --locked -- validate --online` to print these checks.
 
-The [publish workflow](.github/workflows/publish.yml) serves `registry.json` on GitHub Pages
+The [publish workflow](.github/workflows/publish.yml) uploads `registry.json` to the
+[`registry` release](https://github.com/tempoxyz/integration-list/releases/download/registry/registry.json)
 after each merge and nightly, keeping the last copy if a check cannot run. Each project has
 `display_name`, `repo` and `networks.<network>.<address>` with a `label` and an
 optional `source` of `repo`, `rev` and `path`. Absent checks omit their fields.
