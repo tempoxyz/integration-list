@@ -1,5 +1,5 @@
 name = "relay"
-owners = []
+owners = ["@stephankmin", "@georgeroman"]
 tier = "advisory"
 display_name = "Relay"
 source = { repo = "https://github.com/relayprotocol/relay-periphery", rev = "f83bb913bf93b1122edeff141c74216672c4a6d4" }
