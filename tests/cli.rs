@@ -464,9 +464,9 @@ case "$1" in
     echo '##[error]legacy'
     echo '::error::protocol'
     printf '\r::notice::test\n' >&2
-    if test -n "${NAMED:-}"; then mkdir "$results/snapshots"; echo '{"add":"91610"}' > "$results/snapshots/Hub.json"; fi
+    if test -n "${NAMED:-}"; then mkdir "$results/snapshots"; echo '{"add":"91610","value":"99999999999999999999999"}' > "$results/snapshots/Hub.json"; fi
     if test -n "${SYMLINK_SNAPSHOT:-}"; then ln -s /etc/passwd "$results/snapshot"; else
-        printf 'C:test() (gas: 7)\nC:fuzz(uint256) (runs: 256, μ: 9, ~: 8)\n' > "$results/snapshot"
+        printf 'C:test() (gas: 7)\nC:fuzz(uint256) (runs: 256, μ: 9, ~: 8)\nC:invariant() (runs: 1, calls: 2, reverts: 3)\n' > "$results/snapshot"
     fi ;;
 esac"#,
     );

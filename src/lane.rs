@@ -210,8 +210,11 @@ fn gas_table(dir: &Path) -> Result<String> {
                 .ok_or_eyre("unnamed group")?
                 .to_string_lossy();
             let values: BTreeMap<String, String> = serde_json::from_slice(&text)?;
+            // vm.snapshotValue entries share these files and may not fit a gas value.
             for (name, gas) in values {
-                rows.insert(format!("{group}.{name}"), gas.parse::<u64>()?);
+                if let Ok(gas) = gas.parse::<u64>() {
+                    rows.insert(format!("{group}.{name}"), gas);
+                }
             }
         }
     }
@@ -220,8 +223,14 @@ fn gas_table(dir: &Path) -> Result<String> {
         check_output(&snapshot, MAX_SNAPSHOT_BYTES)?;
         for line in fs::read_to_string(snapshot)?.lines() {
             let (name, stats) = line.rsplit_once(" (").ok_or_eyre("invalid row")?;
-            let (_, gas) = stats.rsplit_once(": ").ok_or_eyre("invalid row")?;
-            rows.insert(name.to_owned(), gas.trim_end_matches(')').parse()?);
+            // Invariant rows report runs, calls and reverts but no gas.
+            let gas = stats.trim_end_matches(')').split(", ").find_map(|stat| {
+                stat.strip_prefix("gas: ")
+                    .or_else(|| stat.strip_prefix("~: "))
+            });
+            if let Some(gas) = gas {
+                rows.insert(name.to_owned(), gas.parse()?);
+            }
         }
     }
     ensure!(!rows.is_empty(), "empty gas snapshot");
