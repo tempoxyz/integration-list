@@ -1,5 +1,5 @@
 name: Publish registry
-# Builds main's CLI and uploads registry.json to the `registry` release. Nightly runs refresh computed fields.
+# Builds main's CLI and publishes registry.json as the latest release when it changes. Nightly runs refresh computed fields.
 on:
   push:
     branches: [main]
@@ -50,12 +50,20 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: registry
-      - name: Upload to the registry release
+      - name: Publish a release when the registry changed
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release view registry --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
-            gh release create registry --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
-              --title Registry --notes 'registry.json built from main after each merge and nightly.'
-          gh release upload registry registry.json --repo "$GITHUB_REPOSITORY" --clobber
+          # Releases are immutable, so each change gets a new release marked latest.
+          # registry_commit changes with every merge, so it is ignored when comparing.
+          latest="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/registry.json"
+          if curl -fsSL --max-time 30 -o previous.json "$latest" &&
+            [[ $(jq -S 'del(.registry_commit)' previous.json) == $(jq -S 'del(.registry_commit)' registry.json) ]]; then
+            echo 'registry.json unchanged'
+            exit 0
+          fi
+          tag="registry-$(date -u +%Y%m%d)-$(jq -S 'del(.registry_commit)' registry.json | sha256sum | cut -c1-12)"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 && exit 0
+          gh release create "$tag" registry.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "$tag" --notes 'registry.json built from main.'
