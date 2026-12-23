@@ -110,6 +110,7 @@ fn rejects_invalid_fields(fields: &str, expected: &str) {
 #[test_case("0xAB", "0XAB", "invalid address")]
 #[test_case("Pool", "", "invalid label")]
 #[test_case("Pool", "Pool\u{202e}", "invalid label")]
+#[test_case("Pool", "0XPool", "invalid label")]
 #[test_case(
     "Pool",
     "12345678901234567890123456789012345678901234567890123456789012345",

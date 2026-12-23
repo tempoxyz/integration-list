@@ -276,6 +276,8 @@ pub(crate) struct Script {
 fn check_label(label: &str) -> Result<()> {
     ensure_matches!(label, "[A-Za-z0-9][A-Za-z0-9 ._()&/+'-]{0,63}", "label");
     ensure!(label.trim() == label, "invalid label");
+    // Labels must not look like addresses in explorer search.
+    ensure!(!label.to_ascii_lowercase().starts_with("0x"), "invalid label");
     Ok(())
 }
 
