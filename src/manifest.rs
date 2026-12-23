@@ -220,9 +220,11 @@ pub(crate) enum Chain {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Source {
+    /// Public GitHub repository URL.
     pub repo: String,
+    /// Full commit SHA on the default branch.
     pub rev: String,
-    /// Directory the contracts were built from, for monorepos.
+    /// Directory the contracts were built from, for monorepos. Files are matched relative to it.
     pub path: Option<String>,
 }
 
