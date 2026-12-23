@@ -7,3 +7,4 @@ source = { repo = "https://github.com/relayprotocol/relay-periphery", rev = "f83
 [addresses.mainnet]
 "0x0729e2a4716d9f7dd17858d5d504426d228697f7" = "Relay Router"
 "0x5567954cd026cebfe486062cb75848e0f1c12e58" = "Relay Approval Proxy"
+"0x4cd00e387622c35bddb9b4c962c136462338bc31" = "Relay Depository"
