@@ -48,9 +48,12 @@ pub(crate) struct Run {
     /// Require an advisory PR bundle instead of a release bundle.
     #[arg(long, requires = "bundle")]
     compat: bool,
-    /// Tempo hardfork with a reviewed upstream Forge release.
+    /// Tempo hardfork that the Forge image supports.
     #[arg(long)]
     hardfork: Option<String>,
+    /// Foundry release image by index digest for Forge checks.
+    #[arg(long, requires = "hardfork")]
+    image: Option<String>,
     /// Export the pinned commit of a local repository for private CI.
     #[arg(long)]
     checkout: Option<PathBuf>,
@@ -88,11 +91,16 @@ impl Run {
                     .hardfork
                     .as_deref()
                     .ok_or_eyre("forge requires --hardfork")?;
-                let image = forge_image(&[fork])?;
-                pull(&image)?;
+                let image = self.image.as_deref().ok_or_eyre("forge requires --image")?;
+                ensure_matches!(
+                    image,
+                    r"ghcr\.io/foundry-rs/foundry@sha256:[0-9a-f]{64}",
+                    "Forge image",
+                );
+                pull(image)?;
                 let profile = spec.profile.as_deref().unwrap_or("default");
                 let gas = spec.gas.as_deref().unwrap_or_default();
-                configure_lane(&image, "forge", fork);
+                configure_lane(image, "forge", fork);
                 docker
                     .args([&spec.repo, &spec.rev, profile, gas])
                     .arg(spec.libraries.join(","));
@@ -273,30 +281,6 @@ fn check_output(path: &Path, max_bytes: u64) -> Result<()> {
 pub(crate) enum Check {
     Forge,
     Script,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ForgeConfig {
-    image: String,
-    hardforks: Vec<String>,
-}
-
-/// Return the pinned image if it supports every requested hardfork.
-pub(crate) fn forge_image(forks: &[&str]) -> Result<String> {
-    let config: ForgeConfig = toml::from_str(include_str!("../harness/forge.toml"))?;
-    ensure_matches!(
-        &config.image,
-        r"ghcr\.io/foundry-rs/foundry@sha256:[0-9a-f]{64}",
-        "Forge image",
-    );
-    for &fork in forks {
-        ensure!(
-            config.hardforks.iter().any(|allowed| allowed == fork),
-            "Forge unavailable for {fork}"
-        );
-    }
-    Ok(config.image)
 }
 
 fn pull(image: &str) -> Result<()> {

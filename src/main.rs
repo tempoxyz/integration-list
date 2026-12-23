@@ -47,7 +47,7 @@ enum Cli {
     Plan {
         #[arg(long)]
         check: Option<Check>,
-        /// Fail planning if either requested advisory fork has no Forge pin.
+        /// Baseline and candidate hardforks for the Forge comparison.
         #[arg(long, num_args = 2, action = clap::ArgAction::Set, requires = "check")]
         forks: Vec<String>,
     },
@@ -128,7 +128,6 @@ fn main() -> Result<ExitCode> {
                     baseline != candidate,
                     "Forge comparison requires distinct hardforks"
                 );
-                lane::forge_image(&[baseline, candidate])?;
             }
             let mut entries = registry(Path::new("."))?;
             entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));

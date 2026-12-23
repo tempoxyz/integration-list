@@ -60,7 +60,7 @@ source = { repo = "https://github.com/example/protocol", rev = "0123456789abcdef
   every verified file on [contracts.tempo.xyz](https://contracts.tempo.xyz) outside `lib/`
   and `node_modules/` equals the file at `rev`. An EIP-1967 proxy and its implementation
   must both match. A proxy whose main file is under `lib/` gets no link.
-- **Repository** links the project to the first `source.repo` that at least one address links to.
+- **Repositories** link the project to every `source.repo` that at least one address links to.
 
 For outside PRs, CI also reports whether the author is a public member of the account that
 owns `source.repo` or merged a PR in its repositories in the last year. Code owners use it when reviewing.
@@ -69,7 +69,7 @@ Run `cargo run --locked -- validate --online` to print these checks.
 The [publish workflow](.github/workflows/publish.yml) publishes `registry.json` as the
 [latest release](https://github.com/tempoxyz/integration-list/releases/latest/download/registry.json)
 when it changes, checking after each merge and nightly, keeping the last copy if a check cannot run. Each project has
-`display_name`, `repo` and `networks.<network>.<address>` with a `label` and an
+`display_name`, `repos` and `networks.<network>.<address>` with a `label` and an
 optional `source` of `repo`, `rev` and `path`. Absent checks omit their fields.
 
 ## Optional checks
@@ -97,7 +97,7 @@ watched addresses the transaction read or changed on the canonical chain.
 
 ### Forge tests and gas snapshots
 
-Compare hardforks using the same [pinned Forge image](harness/forge.toml) and fuzz seed.
+Compare hardforks using the same [Forge image](harness/forge.sh) and fuzz seed.
 Forge executes its embedded Tempo revision. Results are always advisory.
 
 ```toml
@@ -173,7 +173,8 @@ tempo-integration run protocols/example/manifest.toml --check script --bundle "$
 
 The CLI exits with 10 for protocol failures. With `gas` set, a passing run writes `gas.txt`
 with one `name<TAB>gas` row per flow. The [compatibility workflow](.github/workflows/compat.yml)
-runs Forge nightly on the two newest hardforks in [harness/forge.toml](harness/forge.toml).
+runs Forge nightly on the active mainnet hardfork and the next one, using the latest Foundry
+release once its build attestation verifies.
 When both runs pass, its summary lists each changed flow and flags changes of 2% or more.
 
 ### Reproduce a regression
@@ -240,10 +241,8 @@ exports tracked files and submodules, not untracked files. Private runs never af
   Supply signed bundle digests as `baseline` and `candidate` for `script` (default)
   or distinct hardfork names for `forge`.
   Set `compat=true` only for a PR candidate. The baseline must be a release.
-- For a Forge upgrade, run `docker buildx imagetools inspect ghcr.io/foundry-rs/foundry:<tag>`.
-  Verify `tempo-evm` in the release's `Cargo.lock`. Update the index digest and
-  supported forks in [harness/forge.toml](harness/forge.toml), then rebuild and test both forks.
-  The nightly Forge comparison uses the last two forks listed there.
+- To hold a Foundry release, set its index digest as `image` in [harness/forge.toml](harness/forge.toml).
+  Dispatched Forge checks compare the given hardforks with the same image.
 
 ## License
 

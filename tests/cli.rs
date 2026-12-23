@@ -14,6 +14,7 @@ const HEADER: &str = "name='example'\nowners=['@example']\n";
 const ADDRESS: &str = "0xABababababababababababababababababababab";
 const LABEL: &str = "[addresses.mainnet]\n'0xABababababababababababababababababababab'='Pool'\n";
 const BUNDLE: &str = "ghcr.io/tempoxyz/tempo-integration@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const FORGE: &str = "ghcr.io/foundry-rs/foundry@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const MANIFEST_PATH: &str = "protocols/example/manifest.toml";
 const LISTING: &str = "display_name='Example Pool'\nsource={repo='https://github.com/example/protocol',rev='8123456789abcdef0123456789abcdef01234567'}\n";
 
@@ -362,10 +363,6 @@ fn plans_keep_forge_and_scripts_independent() {
         filtered(&["forge", "--forks", "T14", "T14"]),
         "Forge comparison requires distinct hardforks",
     );
-    failure(
-        filtered(&["forge", "--forks", "T14", "T999"]),
-        "Forge unavailable for T999",
-    );
 }
 
 #[test_case("10", "true" => 1)]
@@ -429,7 +426,11 @@ fn lane_verifies_before_pull_and_isolates_outputs() {
         cmd
     };
     let script = |bundle: &str| run("script", "--bundle", bundle);
-    let forge = |fork: &str| run("forge", "--hardfork", fork);
+    let forge = |fork: &str| {
+        let mut cmd = run("forge", "--hardfork", fork);
+        cmd.args(["--image", FORGE]);
+        cmd
+    };
     executable(root, "cosign", "echo \"$@\" > verification; exit 1");
     executable(
         root,
@@ -537,8 +538,15 @@ esac"#,
     assert_eq!(failed.status.code(), Some(10));
     executable(root, "cosign", "exit 1");
     failure(
-        forge("T999").output().unwrap(),
-        "Forge unavailable for T999",
+        run("forge", "--hardfork", "T15").output().unwrap(),
+        "forge requires --image",
+    );
+    failure(
+        run("forge", "--hardfork", "T15")
+            .args(["--image", "ghcr.io/foundry-rs/foundry:stable"])
+            .output()
+            .unwrap(),
+        "invalid Forge image",
     );
     failure(
         run("forge", "--bundle", BUNDLE).output().unwrap(),

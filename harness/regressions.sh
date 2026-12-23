@@ -19,8 +19,7 @@ deployment_input() {
 
 with_forge() {
   local image
-  image=$(sed -n 's/^image = "\(.*\)"$/\1/p' harness/forge.toml)
-  [[ $image =~ ^ghcr\.io/foundry-rs/foundry@sha256:[0-9a-f]{64}$ ]] || { echo "Invalid Forge image pin" >&2; return 1; }
+  image=$(harness/forge.sh) || return 1
   docker run --rm -i --cap-drop=ALL --security-opt=no-new-privileges --workdir /tmp \
     "$@" --entrypoint bash "$image" -euo pipefail
 }
