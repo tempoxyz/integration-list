@@ -5,6 +5,9 @@ fork mainnet at block 54,259,000. They check deployment gas per transaction,
 configuration, handover and the activated market. When updating the pin, sync
 `libraries` with `TEMPO_LIBRARIES` in Aave's [Makefile](https://github.com/aave/aave-v4/blob/0e4c59a9999b45b711eacbb73a71967195d23e2e/Makefile#L53).
 
+Nightly gas comparisons run Aave's `tests/gas` suite with its `gas` profile. The native token
+gateway gas tests revert on Tempo and are left out.
+
 Shadow replay watches [Aave's Tempo contracts](https://github.com/aave-dao/aave-address-book/blob/3445adc95aa890d93dc8f194fea91fe926e6e325/src/AaveV4Tempo.sol).
 
 ## Run all checks
