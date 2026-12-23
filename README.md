@@ -97,7 +97,7 @@ watched addresses the transaction read or changed on the canonical chain.
 
 ### Forge tests and gas snapshots
 
-Compare hardforks using the same [pinned Forge image](harness/forge.toml) and fuzz seed.
+Compare hardforks using the same [Forge image](harness/forge.sh) and fuzz seed.
 Forge executes its embedded Tempo revision. Results are always advisory.
 
 ```toml
@@ -159,7 +159,7 @@ without credentials. The last command runs the public Aave suite.
 cargo install --locked --path .
 tempo-integration validate
 tempo-integration plan --check forge --forks T14 T15
-tempo-integration run protocols/aave/manifest.toml --check forge --hardfork T15
+tempo-integration run protocols/aave/manifest.toml --check forge --hardfork T15 --image "$(harness/forge.sh)"
 ```
 
 For scripts, install Cosign and set `BUNDLE` to a signed
@@ -173,7 +173,8 @@ tempo-integration run protocols/example/manifest.toml --check script --bundle "$
 
 The CLI exits with 10 for protocol failures. With `gas` set, a passing run writes `gas.txt`
 with one `name<TAB>gas` row per flow. The [compatibility workflow](.github/workflows/compat.yml)
-runs Forge nightly on the two newest hardforks in [harness/forge.toml](harness/forge.toml).
+runs Forge nightly on the active mainnet hardfork and the next one, using the latest Foundry
+release once its build attestation verifies.
 When both runs pass, its summary lists each changed flow and flags changes of 2% or more.
 
 ### Reproduce a regression
@@ -188,7 +189,7 @@ a subdirectory. Only run reviewed scripts on a disposable machine without creden
 These local checks run outside registry CI and release gates.
 
 Source [harness/regressions.sh](harness/regressions.sh) to load pinned deployment
-bytecode, run a script in the pinned [Forge container](tests/aave/hub.sh), or
+bytecode, run a script in a pinned [Forge container](tests/aave/hub.sh), or
 start a [fresh Tempo node](tests/aave/t17.sh) for a specific fork.
 
 ### Replay Ethereum user flows
@@ -222,6 +223,7 @@ Check out your manifest on a disposable GitHub-hosted Ubuntu runner. Pin the
     hardfork: T15
 ```
 
+Forge checks use the latest verified Foundry release unless `image` sets an index digest.
 For scripts, use `check: script` and replace `hardfork` with `bundle`.
 Set `compat: true` for a PR bundle. The default requires a release bundle.
 For private source, point `checkout` (CLI `--checkout`) at a local repository
@@ -240,10 +242,6 @@ exports tracked files and submodules, not untracked files. Private runs never af
   Supply signed bundle digests as `baseline` and `candidate` for `script` (default)
   or distinct hardfork names for `forge`.
   Set `compat=true` only for a PR candidate. The baseline must be a release.
-- For a Forge upgrade, run `docker buildx imagetools inspect ghcr.io/foundry-rs/foundry:<tag>`.
-  Verify `tempo-evm` in the release's `Cargo.lock`. Update the index digest and
-  supported forks in [harness/forge.toml](harness/forge.toml), then rebuild and test both forks.
-  The nightly Forge comparison uses the last two forks listed there.
 
 ## License
 
