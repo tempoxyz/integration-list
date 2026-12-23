@@ -105,13 +105,16 @@ rev = "0123456789abcdef0123456789abcdef01234567"
 gas = "gas"
 ```
 
-Use `profile` to override the default Foundry profile for `forge test`. Set `gas` to a
-profile to also run `forge snapshot` with it. Gas is read from the `vm.snapshotGas` groups
-it writes to `snapshots/`, or from per-test totals when there are none. Committed snapshots
-are not checked. For pre-linked contracts, list
-`libraries` as `path.sol:Library:0x…` strings. The runner sets `RPC_TEMPO` to
-`https://rpc.tempo.xyz`. Fork tests must use public endpoints.
-Empty or fully skipped suites are invalid. See the [Aave manifest](protocols/aave/manifest.toml).
+- **profile** selects the Foundry profile for `forge test`, defaulting to `default`. Empty or
+  fully skipped suites are invalid.
+- **gas** names a Foundry profile to run with `forge snapshot` after the tests pass. Gas comes
+  from the `vm.snapshotGas` groups it writes to `snapshots/`, or from per-test totals (the
+  median for fuzz tests) when there are none. Committed snapshots are not checked, and failing
+  gas tests are left out.
+- **libraries** lists pre-linked contracts as `path.sol:Library:0x…` strings.
+
+The runner sets `RPC_TEMPO` to `https://rpc.tempo.xyz`. Fork tests must use public endpoints.
+See the [Aave manifest](protocols/aave/manifest.toml).
 
 ### RPC scripts
 
@@ -142,7 +145,7 @@ invalidate the run. A node crash during the script fails the check.
 Checks start as advisory. Only scripts and shadow replay can hold a release,
 after 30 consecutive compatible nights, Tempo approval and `tier = "blocking"`.
 Three consecutive broken baseline nights revoke approval. Setup failures never
-count toward demotion. Network-wide replay remains independent.
+count toward demotion. Tempo's network-wide replay runs separately.
 
 ## Run locally
 
@@ -166,10 +169,10 @@ It requires a release bundle by default. Pass `--compat` for a PR bundle.
 tempo-integration run protocols/example/manifest.toml --check script --bundle "$BUNDLE"
 ```
 
-The CLI exits with 10 for protocol failures. Successful snapshots write `gas.txt`.
-The [compatibility workflow](.github/workflows/compat.yml) runs nightly against the two newest
-hardforks in [harness/forge.toml](harness/forge.toml). When both runs pass, it lists each changed
-flow and flags changes of 2% or more.
+The CLI exits with 10 for protocol failures. With `gas` set, a passing run writes `gas.txt`
+with one `name<TAB>gas` row per flow. The [compatibility workflow](.github/workflows/compat.yml)
+runs Forge nightly on the two newest hardforks in [harness/forge.toml](harness/forge.toml).
+When both runs pass, its summary lists each changed flow and flags changes of 2% or more.
 
 ### Reproduce a regression
 
@@ -238,3 +241,4 @@ exports tracked files and submodules, not untracked files. Private runs never af
 - For a Forge upgrade, run `docker buildx imagetools inspect ghcr.io/foundry-rs/foundry:<tag>`.
   Verify `tempo-evm` in the release's `Cargo.lock`. Update the index digest and
   supported forks in [harness/forge.toml](harness/forge.toml), then rebuild and test both forks.
+  The nightly Forge comparison uses the last two forks listed there.
