@@ -60,7 +60,7 @@ source = { repo = "https://github.com/example/protocol", rev = "0123456789abcdef
   every verified file on [contracts.tempo.xyz](https://contracts.tempo.xyz) outside `lib/`
   and `node_modules/` equals the file at `rev`. An EIP-1967 proxy and its implementation
   must both match. A proxy whose main file is under `lib/` gets no link.
-- **Repository** links the project to the first `source.repo` that at least one address links to.
+- **Repositories** link the project to every `source.repo` that at least one address links to.
 
 For outside PRs, CI also reports whether the author is a public member of the account that
 owns `source.repo` or merged a PR in its repositories in the last year. Code owners use it when reviewing.
@@ -69,7 +69,7 @@ Run `cargo run --locked -- validate --online` to print these checks.
 The [publish workflow](.github/workflows/publish.yml) publishes `registry.json` as the
 [latest release](https://github.com/tempoxyz/integration-list/releases/latest/download/registry.json)
 when it changes, checking after each merge and nightly, keeping the last copy if a check cannot run. Each project has
-`display_name`, `repo` and `networks.<network>.<address>` with a `label` and an
+`display_name`, `repos` and `networks.<network>.<address>` with a `label` and an
 optional `source` of `repo`, `rev` and `path`. Absent checks omit their fields.
 
 ## Optional checks
