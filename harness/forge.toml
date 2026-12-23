@@ -1,2 +1,0 @@
-# Optional pin by index digest. Without one, harness/forge.sh uses the latest Foundry release.
-# image = "ghcr.io/foundry-rs/foundry@sha256:<digest>"
