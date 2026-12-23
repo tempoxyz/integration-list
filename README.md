@@ -241,8 +241,6 @@ exports tracked files and submodules, not untracked files. Private runs never af
   Supply signed bundle digests as `baseline` and `candidate` for `script` (default)
   or distinct hardfork names for `forge`.
   Set `compat=true` only for a PR candidate. The baseline must be a release.
-- To hold a Foundry release, set its index digest as `image` in [harness/forge.toml](harness/forge.toml).
-  Dispatched Forge checks compare the given hardforks with the same image.
 
 ## License
 

@@ -292,7 +292,7 @@ fn review_uses_merged_project_owners_and_tier() {
     }
     for paths in [
         ".github/CODEOWNERS".to_owned(),
-        "harness/forge.toml".to_owned(),
+        "harness/forge.sh".to_owned(),
         format!("{MANIFEST_PATH}\0src/main.rs\0"),
         format!("{MANIFEST_PATH}\0protocols/other/README.md"),
     ] {
