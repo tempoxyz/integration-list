@@ -1,5 +1,5 @@
 use eyre::{OptionExt, Result, ensure};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
@@ -8,6 +8,7 @@ use std::{
 
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
 const MAX_OWNERS: usize = 8;
+const MAX_SOURCES: usize = 8;
 const MAX_SHADOW_CONTRACTS: usize = 64;
 
 /// Whether the whole value matches, including for fields passed to external commands.
@@ -47,8 +48,9 @@ pub(crate) struct Manifest {
     contact: Option<String>,
     /// Project title for the explorer, defaulting to the name.
     pub display_name: Option<String>,
-    /// Repository and commit every listed contract was built from.
-    pub source: Option<Source>,
+    /// Repositories and commits the listed contracts were built from, primary first.
+    #[serde(default, deserialize_with = "one_or_many")]
+    pub source: Vec<Source>,
     /// Explorer labels by network, independent of replay.
     pub addresses: Option<BTreeMap<Chain, BTreeMap<String, String>>>,
     /// Replay registered addresses or an explicit contract list on one chain.
@@ -138,7 +140,8 @@ impl Manifest {
                 check_label(label)?;
             }
         }
-        if let Some(source) = &entry.source {
+        ensure!(entry.source.len() <= MAX_SOURCES, "too many sources");
+        for source in &entry.source {
             check_source(&source.repo, &source.rev)?;
         }
         if let Some(forge) = &entry.forge {
@@ -212,6 +215,19 @@ pub(crate) enum Chain {
 pub(crate) struct Source {
     pub repo: String,
     pub rev: String,
+}
+
+fn one_or_many<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<Source>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(Source),
+        Many(Vec<Source>),
+    }
+    Ok(match OneOrMany::deserialize(de)? {
+        OneOrMany::One(source) => vec![source],
+        OneOrMany::Many(sources) => sources,
+    })
 }
 
 #[derive(Deserialize)]
