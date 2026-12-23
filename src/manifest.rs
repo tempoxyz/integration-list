@@ -146,7 +146,7 @@ impl Manifest {
         }
         if let Some(forge) = &entry.forge {
             check_source(&forge.repo, &forge.rev)?;
-            if let Some(profile) = &forge.profile {
+            for profile in forge.profile.iter().chain(&forge.gas) {
                 ensure_matches!(profile, "[A-Za-z0-9_-]{1,64}", "profile");
             }
             for library in &forge.libraries {
@@ -257,9 +257,8 @@ pub(crate) struct Forge {
     /// Pre-linked Solidity libraries as path:contract:address.
     #[serde(default)]
     pub libraries: Vec<String>,
-    /// Run the suite with gas snapshots.
-    #[serde(default)]
-    pub gas: bool,
+    /// Foundry profile whose `forge snapshot` run records gas.
+    pub gas: Option<String>,
 }
 
 /// Run a deployment command against a fresh local node in each lane.

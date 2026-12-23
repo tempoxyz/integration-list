@@ -18,11 +18,21 @@ else
 fi
 
 if [[ $check == forge ]]; then
-  export FOUNDRY_PROFILE="$5" RPC_TEMPO=https://rpc.tempo.xyz
-  if [[ -n $7 ]]; then export FOUNDRY_LIBRARIES="$7"; fi
-  args=("$6" --network tempo --hardfork "tempo:$fork" --fuzz-seed 0x1 --json-file /results/tests.json)
-  if [[ $6 == snapshot ]]; then args+=(--snap /results/snapshot); fi
-  exec forge "${args[@]}"
+  export RPC_TEMPO=https://rpc.tempo.xyz
+  args=(--network tempo --hardfork "tempo:$fork" --fuzz-seed 0x1)
+  libraries=()
+  if [[ -n $7 ]]; then libraries=(FOUNDRY_LIBRARIES="$7"); fi
+  env FOUNDRY_PROFILE="$5" "${libraries[@]}" forge test "${args[@]}" --json-file /results/tests.json || exit
+  if [[ -z $6 ]]; then exit 0; fi
+  # Record fresh vm.snapshotGas groups instead of comparing them with committed ones.
+  # Failing gas tests drop out of the snapshot, so the comparison shows them as removed.
+  rm -rf snapshots
+  FOUNDRY_PROFILE="$6" FORGE_SNAPSHOT_CHECK=false forge snapshot "${args[@]}" \
+    --allow-failure --snap /results/snapshot || exit
+  if compgen -G 'snapshots/*.json' >/dev/null; then
+    mkdir /results/snapshots
+    cp snapshots/*.json /results/snapshots/
+  fi
 else
   command=$5
   export ETH_RPC_URL=http://127.0.0.1:8545

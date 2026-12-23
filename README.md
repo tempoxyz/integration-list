@@ -102,11 +102,13 @@ Forge executes its embedded Tempo revision. Results are always advisory.
 [forge]
 repo = "https://github.com/example/protocol"
 rev = "0123456789abcdef0123456789abcdef01234567"
-gas = true
+gas = "gas"
 ```
 
-Set `gas = true` to run `forge snapshot` instead of `forge test`. Use `profile`
-to override the default Foundry profile. For pre-linked contracts, list
+Use `profile` to override the default Foundry profile for `forge test`. Set `gas` to a
+profile to also run `forge snapshot` with it. Gas is read from the `vm.snapshotGas` groups
+it writes to `snapshots/`, or from per-test totals when there are none. Committed snapshots
+are not checked. For pre-linked contracts, list
 `libraries` as `path.sol:Library:0x…` strings. The runner sets `RPC_TEMPO` to
 `https://rpc.tempo.xyz`. Fork tests must use public endpoints.
 Empty or fully skipped suites are invalid. See the [Aave manifest](protocols/aave/manifest.toml).
@@ -165,7 +167,9 @@ tempo-integration run protocols/example/manifest.toml --check script --bundle "$
 ```
 
 The CLI exits with 10 for protocol failures. Successful snapshots write `gas.txt`.
-The [compatibility workflow](.github/workflows/compat.yml) compares gas when both runs pass.
+The [compatibility workflow](.github/workflows/compat.yml) runs nightly against the two newest
+hardforks in [harness/forge.toml](harness/forge.toml). When both runs pass, it lists each changed
+flow and flags changes of 2% or more.
 
 ### Reproduce a regression
 
