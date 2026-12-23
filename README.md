@@ -78,23 +78,6 @@ Append any combination of these sections, with or without labels. For public
 Forge and script checks, set `repo` to a public GitHub URL and `rev` to a full
 lowercase commit SHA. Update `rev` by PR. Never include secrets or private URLs.
 
-### Shadow replay
-
-Replay recent blocks touching the registered contracts. Replay uses the sole
-registered network or defaults to mainnet when both are listed.
-
-```toml
-[shadow]
-enabled = true
-```
-
-For a subset or unlabeled contracts, replace `enabled` with
-`contracts = ["0x1111111111111111111111111111111111111111"]`. Explicit lists
-default to mainnet. Add `chain = "moderato"` to either form for testnet.
-Watch up to 64 addresses on one network. State differences count at the changed
-address, including candidate-only writes. Transaction findings also apply to
-watched addresses the transaction read or changed on the canonical chain.
-
 ### Forge tests and gas snapshots
 
 Compare hardforks using the same [Forge image](harness/forge.sh) and fuzz seed.
@@ -138,16 +121,16 @@ invalidate the run. A node crash during the script fails the check.
 
 | Result | Meaning |
 | --- | --- |
-| Compatible | Both runs passed, or replay found no regression with sufficient coverage. |
+| Compatible | Both runs passed. |
 | Broken | The baseline failed. Investigate it before comparing revisions. |
-| Breaking | Only the candidate failed, or replay found a regression. |
-| Inconclusive | Replay had insufficient coverage, such as no matching blocks. |
+| Breaking | Only the candidate failed. |
 | Invalid run | Setup failed or evidence was missing. Fix the cause and retry. |
 
-Checks start as advisory. Only scripts and shadow replay can hold a release,
+Checks start as advisory. Only scripts can hold a release,
 after 30 consecutive compatible nights, Tempo approval and `tier = "blocking"`.
 Three consecutive broken baseline nights revoke approval. Setup failures never
-count toward demotion. Tempo's network-wide replay runs separately.
+count toward demotion. Tempo's network-wide replay of recent blocks runs separately
+and covers every contract.
 
 ## Run locally
 
@@ -159,7 +142,7 @@ without credentials. The last command runs the public Aave suite.
 cargo install --locked --path .
 tempo-integration validate
 tempo-integration plan --check forge --forks T14 T15
-tempo-integration run protocols/aave/manifest.toml --check forge --hardfork T15
+tempo-integration run protocols/aave/manifest.toml --check forge --hardfork T15 --image "$(harness/forge.sh)"
 ```
 
 For scripts, install Cosign and set `BUNDLE` to a signed
@@ -189,7 +172,7 @@ a subdirectory. Only run reviewed scripts on a disposable machine without creden
 These local checks run outside registry CI and release gates.
 
 Source [harness/regressions.sh](harness/regressions.sh) to load pinned deployment
-bytecode, run a script in the pinned [Forge container](tests/aave/hub.sh), or
+bytecode, run a script in a pinned [Forge container](tests/aave/hub.sh), or
 start a [fresh Tempo node](tests/aave/t17.sh) for a specific fork.
 
 ### Replay Ethereum user flows
@@ -223,6 +206,7 @@ Check out your manifest on a disposable GitHub-hosted Ubuntu runner. Pin the
     hardfork: T15
 ```
 
+Forge checks use the latest verified Foundry release unless `image` sets an index digest.
 For scripts, use `check: script` and replace `hardfork` with `bundle`.
 Set `compat: true` for a PR bundle. The default requires a release bundle.
 For private source, point `checkout` (CLI `--checkout`) at a local repository
@@ -241,8 +225,6 @@ exports tracked files and submodules, not untracked files. Private runs never af
   Supply signed bundle digests as `baseline` and `candidate` for `script` (default)
   or distinct hardfork names for `forge`.
   Set `compat=true` only for a PR candidate. The baseline must be a release.
-- To hold a Foundry release, set its index digest as `image` in [harness/forge.toml](harness/forge.toml).
-  Dispatched Forge checks compare the given hardforks with the same image.
 
 ## License
 

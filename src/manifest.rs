@@ -1,4 +1,4 @@
-use eyre::{OptionExt, Result, ensure};
+use eyre::{Result, ensure};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -9,7 +9,6 @@ use std::{
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
 const MAX_OWNERS: usize = 8;
 const MAX_SOURCES: usize = 8;
-const MAX_SHADOW_CONTRACTS: usize = 64;
 
 /// Whether the whole value matches, including for fields passed to external commands.
 macro_rules! full_match {
@@ -51,10 +50,8 @@ pub(crate) struct Manifest {
     /// Repositories and commits the listed contracts were built from, primary first.
     #[serde(default, deserialize_with = "one_or_many")]
     pub source: Vec<Source>,
-    /// Explorer labels by network, independent of replay.
+    /// Explorer labels by network.
     pub addresses: Option<BTreeMap<Chain, BTreeMap<String, String>>>,
-    /// Replay registered addresses or an explicit contract list on one chain.
-    shadow: Option<Shadow>,
     /// Optional public Foundry check.
     pub forge: Option<Forge>,
     /// Optional command to run inside the bundle.
@@ -97,40 +94,13 @@ impl Manifest {
             "no addresses or checks"
         );
         ensure!(
-            entry.tier != Tier::Blocking || entry.has_release_checks(),
-            "blocking requires script or shadow"
+            entry.tier != Tier::Blocking || entry.script.is_some(),
+            "blocking requires script"
         );
         if let Some(name) = &entry.display_name {
             check_label(name).map_err(|_| eyre::eyre!("invalid display_name"))?;
         }
-        let empty = BTreeMap::new();
-        let networks = entry.addresses.as_ref().unwrap_or(&empty);
-        match &entry.shadow {
-            None => {}
-            Some(Shadow::Registered { enabled, chain }) if !enabled => {
-                ensure!(chain.is_none(), "disabled shadow has a chain");
-            }
-            Some(Shadow::Registered { chain, .. }) => {
-                let labels = match chain {
-                    Some(chain) => networks.get(chain),
-                    None if networks.len() == 1 => networks.values().next(),
-                    None => networks.get(&Chain::default()),
-                }
-                .ok_or_eyre("select a registered shadow chain")?;
-                ensure!(labels.len() <= MAX_SHADOW_CONTRACTS, "invalid contracts");
-            }
-            Some(Shadow::Explicit { chain, contracts }) => {
-                ensure!(
-                    (1..=MAX_SHADOW_CONTRACTS).contains(&contracts.len()),
-                    "invalid contracts for {chain:?}"
-                );
-                let mut seen = HashSet::with_capacity(contracts.len());
-                for address in contracts {
-                    ensure!(seen.insert(address_key(address)?), "duplicate address");
-                }
-            }
-        }
-        for (&chain, labels) in networks {
+        for (&chain, labels) in entry.addresses.iter().flatten() {
             ensure!(!labels.is_empty(), "empty address list");
             for (address, label) in labels {
                 ensure!(
@@ -182,15 +152,7 @@ impl Manifest {
 
     /// Whether this protocol counts toward the limit on entries with checks.
     pub fn has_checks(&self) -> bool {
-        self.forge.is_some() || self.has_release_checks()
-    }
-
-    fn has_release_checks(&self) -> bool {
-        self.script.is_some()
-            || matches!(
-                self.shadow,
-                Some(Shadow::Explicit { .. } | Shadow::Registered { enabled: true, .. })
-            )
+        self.forge.is_some() || self.script.is_some()
     }
 }
 
@@ -205,7 +167,7 @@ pub(crate) enum Tier {
     Blocking,
 }
 
-/// Network shared by explorer labels and shadow replay.
+/// Network of explorer labels.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize,
 )]
@@ -239,20 +201,6 @@ fn one_or_many<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<Source>, D::Error
         OneOrMany::One(source) => vec![source],
         OneOrMany::Many(sources) => sources,
     })
-}
-
-#[derive(Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-enum Shadow {
-    Registered {
-        enabled: bool,
-        chain: Option<Chain>,
-    },
-    Explicit {
-        #[serde(default)]
-        chain: Chain,
-        contracts: Vec<String>,
-    },
 }
 
 /// Run advisory tests with the pinned Forge release.

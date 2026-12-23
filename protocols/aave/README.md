@@ -8,8 +8,6 @@ configuration, handover and the activated market. When updating the pin, sync
 Nightly gas comparisons run Aave's `tests/gas` suite with its `gas` profile. The native token
 gateway gas tests revert on Tempo and are left out.
 
-Shadow replay watches [Aave's Tempo contracts](https://github.com/aave-dao/aave-address-book/blob/3445adc95aa890d93dc8f194fea91fe926e6e325/src/AaveV4Tempo.sol).
-
 ## Run all checks
 
 From the repo root, run `./regressions aave`. Both regressions must reproduce and

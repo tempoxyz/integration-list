@@ -25,9 +25,6 @@ source = [
 "0x818E84198224535FAeaEc1b583d3Ff6b812A5AF3" = "Aave V4 Liquidation Logic"
 "0x28c4F10c7582b57A251c386937336BF850921cc4" = "Aave V4 Core Interest Rate Strategy"
 
-[shadow]
-enabled = true
-
 [forge]
 repo = "https://github.com/aave/aave-v4"
 rev = "0e4c59a9999b45b711eacbb73a71967195d23e2e"
