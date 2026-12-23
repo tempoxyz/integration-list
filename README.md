@@ -78,23 +78,6 @@ Append any combination of these sections, with or without labels. For public
 Forge and script checks, set `repo` to a public GitHub URL and `rev` to a full
 lowercase commit SHA. Update `rev` by PR. Never include secrets or private URLs.
 
-### Shadow replay
-
-Replay recent blocks touching the registered contracts. Replay uses the sole
-registered network or defaults to mainnet when both are listed.
-
-```toml
-[shadow]
-enabled = true
-```
-
-For a subset or unlabeled contracts, replace `enabled` with
-`contracts = ["0x1111111111111111111111111111111111111111"]`. Explicit lists
-default to mainnet. Add `chain = "moderato"` to either form for testnet.
-Watch up to 64 addresses on one network. State differences count at the changed
-address, including candidate-only writes. Transaction findings also apply to
-watched addresses the transaction read or changed on the canonical chain.
-
 ### Forge tests and gas snapshots
 
 Compare hardforks using the same [Forge image](harness/forge.sh) and fuzz seed.
@@ -138,16 +121,16 @@ invalidate the run. A node crash during the script fails the check.
 
 | Result | Meaning |
 | --- | --- |
-| Compatible | Both runs passed, or replay found no regression with sufficient coverage. |
+| Compatible | Both runs passed. |
 | Broken | The baseline failed. Investigate it before comparing revisions. |
-| Breaking | Only the candidate failed, or replay found a regression. |
-| Inconclusive | Replay had insufficient coverage, such as no matching blocks. |
+| Breaking | Only the candidate failed. |
 | Invalid run | Setup failed or evidence was missing. Fix the cause and retry. |
 
-Checks start as advisory. Only scripts and shadow replay can hold a release,
+Checks start as advisory. Only scripts can hold a release,
 after 30 consecutive compatible nights, Tempo approval and `tier = "blocking"`.
 Three consecutive broken baseline nights revoke approval. Setup failures never
-count toward demotion. Tempo's network-wide replay runs separately.
+count toward demotion. Tempo's network-wide replay of recent blocks runs separately
+and covers every contract.
 
 ## Run locally
 
