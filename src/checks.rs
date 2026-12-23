@@ -23,8 +23,8 @@ const IMPLEMENTATION_SLOT: &str =
 #[derive(Serialize)]
 struct Project<'a> {
     display_name: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    repo: Option<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    repos: Vec<&'a str>,
     networks: BTreeMap<Chain, BTreeMap<String, Address<'a>>>,
 }
 
@@ -100,12 +100,16 @@ impl Checks {
         }
         Project {
             display_name: entry.display_name.as_deref().unwrap_or(&entry.name),
-            // Link the first repository that one of the project's addresses links to.
-            repo: entry
-                .source
-                .iter()
-                .map(|s| s.repo.as_str())
-                .find(|repo| linked.contains(repo)),
+            // Repositories that at least one of the project's addresses links to, in manifest order.
+            repos: entry.source.iter().map(|s| s.repo.as_str()).fold(
+                Vec::new(),
+                |mut repos, repo| {
+                    if linked.contains(&repo) && !repos.contains(&repo) {
+                        repos.push(repo);
+                    }
+                    repos
+                },
+            ),
             networks,
         }
     }
@@ -308,7 +312,7 @@ pub(crate) fn summarize<'a>(
             _ => "",
         };
         println!("{}{identity}", entry.name);
-        if let Some(repo) = project.repo {
+        for repo in &project.repos {
             println!("  repo {repo}");
         }
         for (chain, addresses) in &project.networks {
