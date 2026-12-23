@@ -1,5 +1,5 @@
 name: Publish registry
-# Builds main's CLI and serves registry.json on GitHub Pages. Nightly runs refresh computed fields.
+# Builds main's CLI and publishes registry.json as the latest release when it changes. Nightly runs refresh computed fields.
 on:
   push:
     branches: [main]
@@ -33,21 +33,36 @@ jobs:
           git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           cargo run --locked -- publish --out dist
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          path: dist
-  deploy:
+          name: registry
+          path: dist/registry.json
+  release:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      contents: write
       id-token: write
-      pages: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}registry.json
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
-      - id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: registry
+      - name: Publish a release when the registry changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Releases are immutable, so each change gets a new release marked latest.
+          # registry_commit changes with every merge, so it is ignored when comparing.
+          latest="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/registry.json"
+          if curl -fsSL --max-time 30 -o previous.json "$latest" &&
+            [[ $(jq -S 'del(.registry_commit)' previous.json) == $(jq -S 'del(.registry_commit)' registry.json) ]]; then
+            echo 'registry.json unchanged'
+            exit 0
+          fi
+          tag="registry-$(date -u +%Y%m%dT%H%M%SZ)"
+          gh release create "$tag" registry.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "$tag" --notes 'registry.json built from main.'
