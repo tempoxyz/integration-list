@@ -55,6 +55,7 @@ source = { repo = "https://github.com/example/protocol", rev = "0123456789abcdef
 - **Display name** follows the label rules and defaults to the name.
 - **Source** can also be a list of up to eight `{ repo, rev }` for contracts built from several
   repositories. Each address links to the first one it matches. Identity checks use the first.
+  Add `path` to a source for a monorepo subdirectory. Files are matched relative to it.
 - **Source** `rev` must be on the repository's default branch. An address links to it when
   every verified file on [contracts.tempo.xyz](https://contracts.tempo.xyz) outside `lib/`
   and `node_modules/` equals the file at `rev`. An EIP-1967 proxy and its implementation

@@ -88,7 +88,10 @@ impl Checks {
                         SourceMatch {
                             repo: &source.repo,
                             rev: &source.rev,
-                            path,
+                            path: match &source.path {
+                                Some(dir) => format!("{dir}/{path}"),
+                                None => path,
+                            },
                         }
                     });
                 addresses.insert(address, Address { label, source });
@@ -148,7 +151,7 @@ impl Checks {
             })
     }
 
-    /// Blob SHAs by path at the pinned commit.
+    /// Blob SHAs by path at the pinned commit, relative to the source's directory.
     fn tree(&self, source: &Source) -> Option<HashMap<String, String>> {
         let (repo, rev) = (repo_path(&source.repo), &source.rev);
         let listing = self.api(&format!("/repos/{repo}/git/trees/{rev}?recursive=1"))?;
@@ -159,9 +162,22 @@ impl Checks {
             .as_array()?
             .iter()
             .filter(|item| item["type"] == "blob");
-        blobs
-            .map(|item| Some((item["path"].as_str()?.into(), item["sha"].as_str()?.into())))
-            .collect()
+        let mut tree = HashMap::new();
+        for item in blobs {
+            let path = item["path"].as_str()?;
+            let path = match &source.path {
+                Some(dir) => match path
+                    .strip_prefix(dir.as_str())
+                    .and_then(|p| p.strip_prefix('/'))
+                {
+                    Some(path) => path,
+                    None => continue,
+                },
+                None => path,
+            };
+            tree.insert(path.into(), item["sha"].as_str()?.into());
+        }
+        Some(tree)
     }
 
     /// First source and main contract path whose tree the verified contract was built from.

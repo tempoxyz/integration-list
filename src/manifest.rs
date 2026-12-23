@@ -143,6 +143,13 @@ impl Manifest {
         ensure!(entry.source.len() <= MAX_SOURCES, "too many sources");
         for source in &entry.source {
             check_source(&source.repo, &source.rev)?;
+            if let Some(path) = &source.path {
+                ensure_matches!(
+                    path,
+                    r"[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*",
+                    "path"
+                );
+            }
         }
         if let Some(forge) = &entry.forge {
             check_source(&forge.repo, &forge.rev)?;
@@ -213,8 +220,12 @@ pub(crate) enum Chain {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Source {
+    /// Public GitHub repository URL.
     pub repo: String,
+    /// Full commit SHA on the default branch.
     pub rev: String,
+    /// Directory the contracts were built from, for monorepos. Files are matched relative to it.
+    pub path: Option<String>,
 }
 
 fn one_or_many<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<Source>, D::Error> {
