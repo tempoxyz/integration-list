@@ -31,7 +31,8 @@ enabled = true
 [forge]
 repo = "https://github.com/aave/aave-v4"
 rev = "0e4c59a9999b45b711eacbb73a71967195d23e2e"
-profile = "markets"
+profile = "markets" # Foundry profile for tests (`scripts/markets`)
+gas = "gas"         # Foundry profile for gas snapshots (`tests/gas`)
 libraries = [
   "src/spoke/libraries/LiquidationLogic.sol:LiquidationLogic:0x818E84198224535FAeaEc1b583d3Ff6b812A5AF3",
   "src/config-engine/libraries/TokenizationSpokeDeployer.sol:TokenizationSpokeDeployer:0xa5bAe1756fd1b621351263B50Ab8008Aed87b7F8",
