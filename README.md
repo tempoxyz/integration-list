@@ -159,7 +159,7 @@ without credentials. The last command runs the public Aave suite.
 cargo install --locked --path .
 tempo-integration validate
 tempo-integration plan --check forge --forks T14 T15
-tempo-integration run protocols/aave/manifest.toml --check forge --hardfork T15
+tempo-integration run protocols/aave/manifest.toml --check forge --hardfork T15 --image "$(harness/forge.sh)"
 ```
 
 For scripts, install Cosign and set `BUNDLE` to a signed
@@ -189,7 +189,7 @@ a subdirectory. Only run reviewed scripts on a disposable machine without creden
 These local checks run outside registry CI and release gates.
 
 Source [harness/regressions.sh](harness/regressions.sh) to load pinned deployment
-bytecode, run a script in the pinned [Forge container](tests/aave/hub.sh), or
+bytecode, run a script in a pinned [Forge container](tests/aave/hub.sh), or
 start a [fresh Tempo node](tests/aave/t17.sh) for a specific fork.
 
 ### Replay Ethereum user flows
@@ -223,6 +223,7 @@ Check out your manifest on a disposable GitHub-hosted Ubuntu runner. Pin the
     hardfork: T15
 ```
 
+Forge checks use the latest verified Foundry release unless `image` sets an index digest.
 For scripts, use `check: script` and replace `hardfork` with `bundle`.
 Set `compat: true` for a PR bundle. The default requires a release bundle.
 For private source, point `checkout` (CLI `--checkout`) at a local repository

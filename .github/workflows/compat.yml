@@ -76,8 +76,15 @@ jobs:
               CANDIDATE=T$((${BASELINE#T} + 1))
             fi
             for fork in "$BASELINE" "$CANDIDATE"; do
-              docker run --rm --network none --entrypoint forge "$image" config --hardfork "tempo:$fork" --root /tmp >/dev/null ||
-                { echo "::error::$image does not support $fork"; exit 1; }
+              docker run --rm --network none --entrypoint forge "$image" config --hardfork "tempo:$fork" --root /tmp >/dev/null && continue
+              # Foundry can lag a mainnet activation. Skip the nightly until a release supports the next fork.
+              if [[ $GITHUB_EVENT_NAME == schedule && $fork == "$CANDIDATE" ]]; then
+                echo "::warning::$image does not support $fork yet, skipping the comparison"
+                printf 'lanes=[]\ngas=[]\n' >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              echo "::error::$image does not support $fork"
+              exit 1
             done
             echo "image=$image" >> "$GITHUB_OUTPUT"
             echo "Forge $image, $BASELINE → $CANDIDATE" >> "$GITHUB_STEP_SUMMARY"
