@@ -199,6 +199,7 @@ jobs:
           BASELINE: ${{ needs.plan.outputs.baseline }}
           CANDIDATE: ${{ needs.plan.outputs.candidate }}
           THRESHOLD: "2"
+          TX_GAS_LIMIT: "30000000"
         run: |
           echo "### $PROTOCOL gas changes" >> "$GITHUB_STEP_SUMMARY"
           baseline="forge-$PROTOCOL-baseline/gas.txt"
@@ -207,8 +208,9 @@ jobs:
             echo "Comparison unavailable. Check both Forge runs." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          # Rows are name<TAB>gas. Flag changes of at least THRESHOLD percent.
-          awk -F '\t' -v threshold="$THRESHOLD" '
+          # Rows are name<TAB>gas. Flag changes of at least THRESHOLD percent and flows that do not fit
+          # in one transaction. Per-test totals, named `Contract:test()`, can span several.
+          awk -F '\t' -v threshold="$THRESHOLD" -v limit="$TX_GAS_LIMIT" '
             function row(name, from, to, change) {
               gsub(/[|<>]/, "", name)
               printf "| %s | %s | %s | %s |\n", name, from, to, change
@@ -218,11 +220,12 @@ jobs:
             END {
               for (name in base) if (!(name in head)) row(name, base[name], "", "removed")
               for (name in head) {
-                if (!(name in base)) row(name, "", head[name], "added")
+                over = (head[name] + 0 > limit + 0 && name !~ /^[^.]+:[^.]+\(/) ? " over the transaction limit ⛔" : ""
+                if (!(name in base)) row(name, "", head[name], "added" over)
                 else if (head[name] != base[name]) {
                   pct = 100 * (head[name] - base[name]) / (base[name] ? base[name] : 1)
-                  row(name, base[name], head[name], sprintf("%+.2f%%%s", pct, (pct >= threshold || -pct >= threshold) ? " ⚠️" : ""))
-                }
+                  row(name, base[name], head[name], sprintf("%+.2f%%%s", pct, (pct >= threshold || -pct >= threshold) ? " ⚠️" : "") over)
+                } else if (over) row(name, base[name], head[name], "unchanged" over)
               }
             }' "$baseline" "$candidate" | sort > gas.md
           if [[ ! -s gas.md ]]; then
@@ -237,6 +240,10 @@ jobs:
           flagged=$(grep -c '⚠️' gas.md || true)
           if ((flagged)); then
             echo "::warning title=$PROTOCOL gas::$flagged flows changed by at least $THRESHOLD%"
+          fi
+          over=$(grep -c '⛔' gas.md || true)
+          if ((over)); then
+            echo "::warning title=$PROTOCOL gas::$over flows need more than $TX_GAS_LIMIT gas on $CANDIDATE"
           fi
   notify:
     needs: [plan, lane, compare]

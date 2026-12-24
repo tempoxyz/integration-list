@@ -276,7 +276,7 @@ fn cell(text: &str) -> String {
 }
 
 /// Write `name<TAB>gas` rows from `vm.snapshotGas` groups, or from `forge snapshot` totals
-/// when the protocol records none. Fuzz tests use the median.
+/// when the protocol records none. Fuzz tests are left out because their inputs vary the gas.
 fn gas_table(dir: &Path) -> Result<String> {
     let mut rows = BTreeMap::new();
     let named = dir.join("snapshots");
@@ -306,13 +306,9 @@ fn gas_table(dir: &Path) -> Result<String> {
         check_output(&snapshot, MAX_SNAPSHOT_BYTES)?;
         for line in fs::read_to_string(snapshot)?.lines() {
             let (name, stats) = line.rsplit_once(" (").ok_or_eyre("invalid row")?;
-            // Invariant rows report runs, calls and reverts but no gas.
-            let gas = stats.trim_end_matches(')').split(", ").find_map(|stat| {
-                stat.strip_prefix("gas: ")
-                    .or_else(|| stat.strip_prefix("~: "))
-            });
-            if let Some(gas) = gas {
-                rows.insert(name.to_owned(), gas.parse()?);
+            // Fuzz and invariant rows start with their number of runs instead.
+            if let Some(gas) = stats.strip_prefix("gas: ") {
+                rows.insert(name.to_owned(), gas.trim_end_matches(')').parse()?);
             }
         }
     }
