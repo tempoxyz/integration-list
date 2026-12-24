@@ -185,8 +185,12 @@ impl Run {
                 .wrap_err("saving test results")?;
         }
         if gas {
-            let table = gas_table(&dir).wrap_err("invalid gas snapshot")?;
-            fs::write("gas.txt", table).wrap_err("saving gas snapshot")?;
+            match gas_table(&dir).wrap_err("invalid gas snapshot") {
+                Ok(table) => fs::write("gas.txt", table).wrap_err("saving gas snapshot")?,
+                // The snapshot can be empty if the gas tests fail too.
+                Err(err) if failed => eprintln!("No gas comparison: {err:#}"),
+                Err(err) => return Err(err),
+            }
         }
         Ok(if failed {
             ExitCode::from(PROTOCOL_FAILURE)
@@ -222,10 +226,10 @@ impl Compare {
             if result.status != Status::Failure {
                 continue;
             }
-            // A failing setUp() hides the suite's other tests.
-            let before = baseline
-                .get(suite, test)
-                .or_else(|| baseline.get(suite, "setUp()"));
+            // A suite that fails to deploy or set up reports only that failure.
+            let before = [test, "constructor()", "setUp()"]
+                .into_iter()
+                .find_map(|test| baseline.get(suite, test));
             let rows = if before.is_some_and(|before| before.status == Status::Failure) {
                 &mut known
             } else {

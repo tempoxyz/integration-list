@@ -425,7 +425,8 @@ case "$1" in
     echo '::error::protocol'
     printf '\r::notice::test\n' >&2
     if test -n "${NAMED:-}"; then mkdir "$results/snapshots"; echo '{"add":"91610","value":"99999999999999999999999"}' > "$results/snapshots/Hub.json"; fi
-    if test -n "${SYMLINK_SNAPSHOT:-}"; then ln -s /etc/passwd "$results/snapshot"; else
+    if test -n "${EMPTY_SNAPSHOT:-}"; then : > "$results/snapshot"
+    elif test -n "${SYMLINK_SNAPSHOT:-}"; then ln -s /etc/passwd "$results/snapshot"; else
         printf 'C:test() (gas: 7)\nC:fuzz(uint256) (runs: 256, μ: 9, ~: 8)\nC:invariant() (runs: 1, calls: 2, reverts: 3)\n' > "$results/snapshot"
     fi ;;
 esac"#,
@@ -522,7 +523,18 @@ esac"#,
         fs::read_to_string(root.join("tests.json")).unwrap(),
         r#"{"suite":{"test_results":{"test()":{"status":"Failure","reason":null}}}}"#
     );
-    assert!(fs::remove_file(root.join("gas.txt")).is_ok());
+    fs::remove_file(root.join("gas.txt")).unwrap();
+    // Failing gas tests leave no rows, which must not hide the test results.
+    let failed = forge("T15")
+        .envs([("TEST_STATUS", "Failure"), ("EMPTY_SNAPSHOT", "1")])
+        .output()
+        .unwrap();
+    assert_eq!(failed.status.code(), Some(10));
+    assert!(!root.join("gas.txt").exists());
+    failure(
+        forge("T15").env("EMPTY_SNAPSHOT", "1").output().unwrap(),
+        "invalid gas snapshot",
+    );
     failure(
         forge("T15").env("LANE_EXIT", "1").output().unwrap(),
         "lane setup failed",
@@ -597,17 +609,19 @@ fn compare(root: &Path) -> Output {
         .unwrap()
 }
 
-#[test]
-fn comparison_covers_setup_failures_and_untrusted_text() {
+#[test_case("setUp()")]
+#[test_case("constructor()")]
+fn comparison_covers_setup_failures_and_untrusted_text(setup: &str) {
     let dir = tempdir().unwrap();
     let root = dir.path();
     report(root, "candidate.json", &[("test_a()", "Failure")]);
-    report(root, "baseline.json", &[("setUp()", "Failure")]);
+    report(root, "baseline.json", &[(setup, "Failure")]);
     failure(compare(root), "no test passes on T14");
     // The suite did not run on the baseline, so its failures are not new.
     fs::write(
         root.join("baseline.json"),
-        r#"{"test/A.t.sol:A":{"test_results":{"setUp()":{"status":"Failure","reason":null}}},"B":{"test_results":{"test()":{"status":"Success","reason":null}}}}"#,
+        r#"{"test/A.t.sol:A":{"test_results":{"SETUP":{"status":"Failure","reason":null}}},"B":{"test_results":{"test()":{"status":"Success","reason":null}}}}"#
+            .replace("SETUP", setup),
     )
     .unwrap();
     assert_eq!(
