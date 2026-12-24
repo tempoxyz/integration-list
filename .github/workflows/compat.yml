@@ -119,7 +119,7 @@ jobs:
         with:
           name: harness
       - if: matrix.check == 'script'
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        uses: tempoxyz/gh-actions/vendor/sigstore/cosign-installer@4a48003fe100862fd7244445d7c64d01fb686ef5
       - name: Run protocol
         id: protocol
         env:
@@ -211,3 +211,27 @@ jobs:
           if ((flagged)); then
             echo "::warning title=$PROTOCOL gas::$flagged flows changed by at least $THRESHOLD%"
           fi
+  notify:
+    needs: [plan, lane, gas]
+    if: >-
+      failure() && !cancelled() &&
+      github.event_name == 'schedule' &&
+      github.repository == 'tempoxyz/integration-list'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@4a48003fe100862fd7244445d7c64d01fb686ef5
+      - name: Notify Slack
+        uses: tempoxyz/gh-actions/actions/notify-slack@4a48003fe100862fd7244445d7c64d01fb686ef5
+        with:
+          channel: C0A6PD3BQ3F
+          policy: compat-nightly
+          unfurl_links: false
+          unfurl_media: false
+          text: |-
+            *Nightly compatibility check failed*${{ needs.plan.outputs.baseline && format(' ({0} → {1})', needs.plan.outputs.baseline, needs.plan.outputs.candidate) || '' }}
+            plan: ${{ needs.plan.result }} · lane: ${{ needs.lane.result }} · gas: ${{ needs.gas.result }}
+            <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View failed run>
