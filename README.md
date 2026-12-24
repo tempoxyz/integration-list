@@ -91,6 +91,9 @@ gas = "gas"
 ```
 
 - **path** names the directory with `foundry.toml` in a monorepo.
+- **install** installs dependencies that are not Git submodules with `npm`, `pnpm`, `yarn` or
+  `soldeer`. It needs a committed lockfile in `path` or the repository root and skips package
+  scripts. Tests have no Node.js.
 - **profile** selects the Foundry profile for `forge test`, defaulting to `default`. Empty or
   fully skipped suites are invalid.
 - **gas** names a Foundry profile to run with `forge snapshot` after the tests. Gas comes

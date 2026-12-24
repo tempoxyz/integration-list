@@ -6,7 +6,7 @@ check=$1 fork=$2 repo=$3 rev=$4
 export GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0
 git init -q protocol
 cd protocol
-if [[ -d /results/source ]]; then
+if compgen -G '/results/source/*' >/dev/null; then
   # Archives cover disjoint paths, so their order does not matter.
   for archive in /results/source/*; do tar xf "$archive"; done
 else
@@ -17,7 +17,36 @@ else
   git submodule update --init --recursive --depth 1 --jobs 4
 fi
 
-if [[ $check == forge ]]; then
+if [[ $check == install ]]; then
+  tool=$5
+  case $tool in
+    npm) lock=package-lock.json ;;
+    pnpm) lock=pnpm-lock.yaml ;;
+    soldeer) lock=soldeer.lock ;;
+    yarn) lock=yarn.lock ;;
+  esac
+  root=$PWD
+  # Workspaces keep one lockfile in the repository root.
+  if [[ -f $6/$lock ]]; then cd "./$6"; fi
+  [[ -f $lock ]] || { echo "No $lock in $6 or the repository root" >&2; exit 1; }
+  # Install exactly what the lockfile pins, without running package scripts.
+  export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+  case $tool in
+    npm) npm ci --ignore-scripts --no-audit --no-fund ;;
+    pnpm) corepack pnpm install --frozen-lockfile --ignore-scripts ;;
+    soldeer) forge soldeer install ;;
+    yarn)
+      if [[ $(corepack yarn --version) == 1.* ]]; then
+        corepack yarn install --frozen-lockfile --ignore-scripts --ignore-engines --non-interactive
+      else
+        corepack yarn install --immutable --mode=skip-build
+      fi
+      ;;
+  esac
+  # The Forge lane starts from this archive instead of a fresh checkout.
+  rm -f /results/source/*
+  tar cf /results/source/root.tar --exclude=.git -C "$root" .
+elif [[ $check == forge ]]; then
   export RPC_TEMPO=https://rpc.tempo.xyz
   cd "./$8"
   args=(--network tempo --hardfork "tempo:$fork" --fuzz-seed 0x1)
@@ -30,9 +59,10 @@ if [[ $check == forge ]]; then
   }
   libraries=()
   if [[ -n $7 ]]; then libraries=(FOUNDRY_LIBRARIES="$7"); fi
-  # The report lists failing tests. Forge writes none if it cannot run them.
-  env FOUNDRY_PROFILE="$5" "${libraries[@]}" forge test "${args[@]}" $(gas_limit "$5") \
-    --json-file /results/tests.json ||
+  # The report lists failing tests. Forge writes none if it cannot run them. A verbose profile
+  # would add every trace to it.
+  env FOUNDRY_PROFILE="$5" FOUNDRY_VERBOSITY=0 "${libraries[@]}" \
+    forge test "${args[@]}" $(gas_limit "$5") --json-file /results/tests.json ||
     [[ -s /results/tests.json ]] || exit 1
   if [[ -z $6 ]]; then exit 0; fi
   # Record fresh vm.snapshotGas groups instead of comparing them with committed ones.

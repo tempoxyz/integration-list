@@ -1,4 +1,4 @@
-use crate::manifest::{Manifest, ensure_matches};
+use crate::manifest::{Installer, Manifest, ensure_matches};
 use clap::{Args, ValueEnum};
 use eyre::{OptionExt, Result, WrapErr, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,8 @@ use wait_timeout::ChildExt;
 const PROTOCOL_FAILURE: u8 = 10;
 const SIGNER: &str =
     "https://github.com/tempoxyz/tempo/.github/workflows/integration-bundle.yml@refs/heads/main";
+// Node.js 24 with Corepack and Git. Only installs dependencies, so Forge never sees Node.js.
+const NODE_IMAGE: &str = "docker.io/library/node@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f";
 const LANE_SCRIPT: &str = include_str!("../harness/lane.sh");
 // Archive the pinned commit and each submodule at its recorded commit. Git archive skips submodules.
 const EXPORT_SCRIPT: &str = r#"
@@ -31,6 +33,7 @@ git submodule foreach --quiet --recursive 'git archive --format=tar --prefix="$d
   -o "$SOURCE/$(printf %s "$displaypath" | git hash-object --stdin).tar" "$sha1"'
 "#;
 const SETUP_TIMEOUT_SECS: u64 = 2 * 60;
+const INSTALL_TIMEOUT_SECS: u64 = 15 * 60;
 const MAX_REPORT_BYTES: u64 = 64_000_000;
 const MAX_SNAPSHOT_BYTES: u64 = 8_000_000;
 const MAX_REPORT_ROWS: usize = 500;
@@ -68,24 +71,31 @@ impl Run {
         let results = tempfile::tempdir()?;
         let dir = results.path().join("results");
         fs::create_dir(&dir)?;
-        let mut docker = Command::new("docker");
-        docker.args([
-            "run",
-            "--rm",
-            "--cap-drop=ALL",
-            "--security-opt=no-new-privileges",
-            "--pids-limit=1024",
-            "--memory=10g",
-            "-v",
-            &format!("{}:/results", dir.display()),
-            "--workdir=/tmp",
-            "--entrypoint=bash",
-        ]);
-        let mut configure_lane = |image: &str, kind: &str, fork: &str| {
+        let configure = |image: &str, kind: &str, fork: &str| {
             println!("{} {kind} {fork} {image}", entry.name);
-            docker.args([image, "-c", LANE_SCRIPT, "lane", kind, fork]);
+            let mut docker = Command::new("docker");
+            docker.args([
+                "run",
+                "--rm",
+                "--cap-drop=ALL",
+                "--security-opt=no-new-privileges",
+                "--pids-limit=1024",
+                "--memory=10g",
+                "-v",
+                &format!("{}:/results", dir.display()),
+                "--workdir=/tmp",
+                "--entrypoint=bash",
+                image,
+                "-c",
+                LANE_SCRIPT,
+                "lane",
+                kind,
+                fork,
+            ]);
+            docker
         };
-        let (rev, gas) = match self.check {
+        let mut install = None;
+        let (docker, rev, gas) = match self.check {
             Check::Forge => {
                 let spec = entry.forge.as_ref().ok_or_eyre("no forge check")?;
                 let fork = self
@@ -101,12 +111,24 @@ impl Run {
                 pull(image)?;
                 let profile = spec.profile.as_deref().unwrap_or("default");
                 let gas = spec.gas.as_deref().unwrap_or_default();
-                configure_lane(image, "forge", fork);
+                let path = spec.path.as_deref().unwrap_or(".");
+                if let Some(installer) = spec.install {
+                    let image = if installer == Installer::Soldeer {
+                        image
+                    } else {
+                        pull(NODE_IMAGE)?;
+                        NODE_IMAGE
+                    };
+                    let mut docker = configure(image, "install", fork);
+                    docker.args([&spec.repo, &spec.rev, installer.name(), path]);
+                    install = Some(docker);
+                }
+                let mut docker = configure(image, "forge", fork);
                 docker
                     .args([&spec.repo, &spec.rev, profile, gas])
                     .arg(spec.libraries.join(","))
-                    .arg(spec.path.as_deref().unwrap_or("."));
-                (&spec.rev, spec.gas.is_some())
+                    .arg(path);
+                (docker, &spec.rev, spec.gas.is_some())
             }
             Check::Script => {
                 let spec = entry.script.as_ref().ok_or_eyre("no script check")?;
@@ -115,9 +137,9 @@ impl Run {
                     .as_deref()
                     .ok_or_eyre("script requires --bundle")?;
                 let fork = verify_and_pull_bundle(bundle, self.compat)?;
-                configure_lane(bundle, "script", &fork);
+                let mut docker = configure(bundle, "script", &fork);
                 docker.args([&spec.repo, &spec.rev, &spec.command]);
-                (&spec.rev, false)
+                (docker, &spec.rev, false)
             }
         };
         if let Some(checkout) = self.checkout {
@@ -143,33 +165,17 @@ impl Run {
         }
         // Only the disposable results directory crosses the container boundary.
         fs::set_permissions(&dir, Permissions::from_mode(0o777))?;
-        let (logs, writer) = io::pipe()?;
-        // Prefix both streams so untrusted output cannot issue GitHub workflow commands.
-        let printer = std::thread::spawn(move || -> io::Result<()> {
-            let mut reader = BufReader::new(logs);
-            let mut line = Vec::new();
-            let mut out = io::stdout().lock();
-            loop {
-                line.clear();
-                let mut chunk = reader.by_ref().take(64 * 1024);
-                if chunk.read_until(b'\n', &mut line)? == 0 {
-                    return Ok(());
-                }
-                line.retain(|&b| b != b'\r' && b != b'\n');
-                let text = String::from_utf8_lossy(&line);
-                if text.contains("##[") {
-                    writeln!(out, "| {}", text.replace("##[", "# #["))?;
-                } else {
-                    writeln!(out, "| {text}")?;
-                }
-            }
-        });
-        let result = run_status(docker.stdout(writer.try_clone()?).stderr(writer), 60 * 60);
-        drop(docker); // Close both pipe writers before joining the reader.
-        printer
-            .join()
-            .map_err(|_| eyre::eyre!("log reader failed"))??;
-        let status = result.wrap_err("running protocol lane")?;
+        if let Some(install) = install {
+            let source = dir.join("source");
+            fs::create_dir_all(&source)?;
+            fs::set_permissions(&source, Permissions::from_mode(0o777))?;
+            let status = run_logged(install, INSTALL_TIMEOUT_SECS)?;
+            ensure!(
+                status.success(),
+                "installing dependencies failed with {status}"
+            );
+        }
+        let status = run_logged(docker, 60 * 60).wrap_err("running protocol lane")?;
         if self.check == Check::Script && status.code() == Some(i32::from(PROTOCOL_FAILURE)) {
             return Ok(ExitCode::from(PROTOCOL_FAILURE));
         }
@@ -417,6 +423,37 @@ fn verify_and_pull_bundle(bundle: &str, compat: bool) -> Result<String> {
     ensure!(mode.parse::<bool>()? == compat, "bundle mode mismatch");
     ensure_matches!(fork, "T[0-9]+", "hardfork");
     Ok(fork.to_owned())
+}
+
+/// Run a container and prefix both output streams so untrusted output cannot issue GitHub
+/// workflow commands.
+fn run_logged(mut docker: Command, seconds: u64) -> Result<ExitStatus> {
+    let (logs, writer) = io::pipe()?;
+    let printer = std::thread::spawn(move || -> io::Result<()> {
+        let mut reader = BufReader::new(logs);
+        let mut line = Vec::new();
+        let mut out = io::stdout().lock();
+        loop {
+            line.clear();
+            let mut chunk = reader.by_ref().take(64 * 1024);
+            if chunk.read_until(b'\n', &mut line)? == 0 {
+                return Ok(());
+            }
+            line.retain(|&b| b != b'\r' && b != b'\n');
+            let text = String::from_utf8_lossy(&line);
+            if text.contains("##[") {
+                writeln!(out, "| {}", text.replace("##[", "# #["))?;
+            } else {
+                writeln!(out, "| {text}")?;
+            }
+        }
+    });
+    let result = run_status(docker.stdout(writer.try_clone()?).stderr(writer), seconds);
+    drop(docker); // Close both pipe writers before joining the reader.
+    printer
+        .join()
+        .map_err(|_| eyre::eyre!("log reader failed"))??;
+    result
 }
 
 fn run(cmd: &mut Command, seconds: u64) -> Result<()> {

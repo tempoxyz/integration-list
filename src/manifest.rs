@@ -208,6 +208,8 @@ pub(crate) struct Forge {
     pub rev: String,
     /// Directory with `foundry.toml`, for monorepos.
     pub path: Option<String>,
+    /// Package manager that installs dependencies from a committed lockfile before the build.
+    pub install: Option<Installer>,
     /// Foundry profile, defaulting to `default`.
     pub profile: Option<String>,
     /// Pre-linked Solidity libraries as path:contract:address.
@@ -215,6 +217,28 @@ pub(crate) struct Forge {
     pub libraries: Vec<String>,
     /// Foundry profile whose `forge snapshot` run records gas.
     pub gas: Option<String>,
+}
+
+/// Package manager for dependencies that are not Git submodules.
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Installer {
+    Npm,
+    Pnpm,
+    Soldeer,
+    Yarn,
+}
+
+impl Installer {
+    /// Name expected by the lane script.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Npm => "npm",
+            Self::Pnpm => "pnpm",
+            Self::Soldeer => "soldeer",
+            Self::Yarn => "yarn",
+        }
+    }
 }
 
 /// Run a deployment command against a fresh local node in each lane.

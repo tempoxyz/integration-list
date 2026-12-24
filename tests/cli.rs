@@ -159,6 +159,7 @@ fn rejects_invalid_listing(from: &str, to: &str, expected: &str) {
 #[test_case("gas = \"gas\"", "gas = true", "invalid type")]
 #[test_case("gas = \"gas\"", "gas = 'x;y'", "invalid profile")]
 #[test_case("gas = \"gas\"", "path = '../other'", "invalid path")]
+#[test_case("gas = \"gas\"", "install = 'npx'", "unknown variant")]
 #[test_case("gas = \"gas\"", "extra = true", "unknown field")]
 #[test_case(
     "owners=['@example']",
@@ -561,6 +562,51 @@ esac"#,
         fs::read_to_string(root.join("gas.txt")).unwrap(),
         "Hub.add\t91610\n"
     );
+}
+
+#[test_case("soldeer", "ghcr.io/foundry-rs/foundry@")]
+#[test_case("yarn", "docker.io/library/node@")]
+fn installs_dependencies_before_forge(installer: &str, image: &str) {
+    let dir = fixture(&format!("{HEADER}[forge]\n{SOURCE}install='{installer}'\n"));
+    let root = dir.path();
+    executable(
+        root,
+        "docker",
+        r#"test "$1" = run || exit 0
+while test "$1" != -c; do
+    case "$1" in
+        -v) results=${2%:/results} ;;
+        *@sha256:*) image=$1 ;;
+    esac
+    shift
+done
+shift 3
+echo "$1 $image $5" >> calls
+case "$1" in
+  install) echo archive > "$results/source/root.tar"; exit "${INSTALL_EXIT:-0}" ;;
+  forge)
+    test -s "$results/source/root.tar"
+    echo '{"A":{"test_results":{"test()":{"status":"Success"}}}}' > "$results/tests.json" ;;
+esac"#,
+    );
+    let run = |exit: &str| {
+        cli(root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .env("INSTALL_EXIT", exit)
+            .args(["run", MANIFEST_PATH, "--check", "forge"])
+            .args(["--hardfork", "T15", "--image", FORGE])
+            .output()
+            .unwrap()
+    };
+    failure(run("1"), "installing dependencies failed");
+    success(run("0"));
+    let calls = fs::read_to_string(root.join("calls")).unwrap();
+    let calls: Vec<_> = calls.lines().collect();
+    assert_eq!(calls.len(), 3);
+    for call in &calls[..2] {
+        assert!(call.starts_with(&format!("install {image}")) && call.ends_with(installer));
+    }
+    assert_eq!(calls[2], format!("forge {FORGE} default"));
 }
 
 /// Forge results of one suite, with a reason for each failure.
