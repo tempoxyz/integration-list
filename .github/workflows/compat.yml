@@ -232,6 +232,6 @@ jobs:
           unfurl_links: false
           unfurl_media: false
           text: |-
-            *Nightly compatibility check failed*${{ needs.plan.outputs.baseline && format(' ({0} → {1})', needs.plan.outputs.baseline, needs.plan.outputs.candidate) || '' }}
+            *Nightly compatibility check failed*${{ needs.plan.outputs.baseline && format(' ({0} → {1})', needs.plan.outputs.baseline, needs.plan.outputs.candidate) || '' }} <!subteam^S0BT5EDTRRS|oncall-chain>
             plan: ${{ needs.plan.result }} · lane: ${{ needs.lane.result }} · gas: ${{ needs.gas.result }}
             <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View failed run>
