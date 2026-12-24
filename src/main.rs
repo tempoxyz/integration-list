@@ -43,7 +43,7 @@ enum Cli {
         #[arg(long, default_value = "dist")]
         out: PathBuf,
     },
-    /// Emit the GitHub Actions matrix and gas snapshot list.
+    /// Emit the GitHub Actions matrix and the Forge and gas snapshot lists.
     Plan {
         #[arg(long)]
         check: Option<Check>,
@@ -53,6 +53,8 @@ enum Cli {
     },
     /// Run an advisory Forge suite or a script against a signed RPC bundle.
     Run(lane::Run),
+    /// Report which Forge tests fail only on the candidate hardfork.
+    Compare(lane::Compare),
 }
 
 #[derive(Serialize)]
@@ -132,6 +134,7 @@ fn main() -> Result<ExitCode> {
             let mut entries = registry(Path::new("."))?;
             entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
             let mut lanes = Vec::new();
+            let mut forge_protocols = Vec::new();
             let mut gas = Vec::new();
             for entry in &entries {
                 let protocol = entry.name.as_str();
@@ -148,6 +151,7 @@ fn main() -> Result<ExitCode> {
                     .filter(|_| check != Some(Check::Script))
                 {
                     add("forge");
+                    forge_protocols.push(protocol);
                     if forge.gas.is_some() {
                         gas.push(protocol);
                     }
@@ -157,9 +161,11 @@ fn main() -> Result<ExitCode> {
                 }
             }
             println!("lanes={}", serde_json::to_string(&lanes)?);
+            println!("forge={}", serde_json::to_string(&forge_protocols)?);
             println!("gas={}", serde_json::to_string(&gas)?);
         }
         Cli::Run(run) => return run.execute(),
+        Cli::Compare(compare) => return compare.execute(),
     }
     Ok(ExitCode::SUCCESS)
 }

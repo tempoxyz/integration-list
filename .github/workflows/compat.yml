@@ -41,6 +41,7 @@ jobs:
     outputs:
       lanes: ${{ steps.registry.outputs.lanes }}
       image: ${{ steps.registry.outputs.image }}
+      forge: ${{ steps.registry.outputs.forge }}
       gas: ${{ steps.registry.outputs.gas }}
       baseline: ${{ steps.registry.outputs.baseline }}
       candidate: ${{ steps.registry.outputs.candidate }}
@@ -80,7 +81,7 @@ jobs:
               # Foundry can lag a mainnet activation. Skip the nightly until a release supports the next fork.
               if [[ $GITHUB_EVENT_NAME == schedule && $fork == "$CANDIDATE" ]]; then
                 echo "::warning::$image does not support $fork yet, skipping the comparison"
-                printf 'lanes=[]\ngas=[]\n' >> "$GITHUB_OUTPUT"
+                printf 'lanes=[]\nforge=[]\ngas=[]\n' >> "$GITHUB_OUTPUT"
                 exit 0
               fi
               echo "::error::$image does not support $fork"
@@ -139,18 +140,20 @@ jobs:
           }
       # The release controller distinguishes this step from setup failures.
       - name: Protocol failed
-        if: steps.protocol.outputs.failed == 'true'
+        if: matrix.check == 'script' && steps.protocol.outputs.failed == 'true'
         run: exit 1
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: matrix.check == 'forge' && contains(fromJSON(needs.plan.outputs.gas), matrix.protocol)
+        if: matrix.check == 'forge'
         with:
-          name: gas-${{ matrix.protocol }}-${{ matrix.lane }}
-          path: gas.txt
+          name: forge-${{ matrix.protocol }}-${{ matrix.lane }}
+          path: |
+            tests.json
+            gas.txt
           if-no-files-found: error
           retention-days: 14
-  gas:
+  compare:
     needs: [plan, lane]
-    if: "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.gas != '[]'"
+    if: "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.forge != '[]'"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -159,14 +162,38 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        protocol: ${{ fromJSON(needs.plan.outputs.gas) }}
+        protocol: ${{ fromJSON(needs.plan.outputs.forge) }}
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          pattern: gas-${{ matrix.protocol }}-*
+          name: harness
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: forge-${{ matrix.protocol }}-*
+      - name: Compare tests
+        env:
+          PROTOCOL: ${{ matrix.protocol }}
+          BASELINE: ${{ needs.plan.outputs.baseline }}
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+        run: |
+          printf '### %s tests\n\n' "$PROTOCOL" >> "$GITHUB_STEP_SUMMARY"
+          baseline="forge-$PROTOCOL-baseline/tests.json"
+          candidate="forge-$PROTOCOL-candidate/tests.json"
+          # The lane job already failed without results.
+          if [[ ! -s $baseline || ! -s $candidate ]]; then
+            echo "Comparison unavailable. Check both Forge runs." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          chmod +x target/debug/tempo-integration
+          target/debug/tempo-integration compare "$baseline" "$candidate" --forks "$BASELINE" "$CANDIDATE" >> "$GITHUB_STEP_SUMMARY" || {
+            [[ $? == 10 ]] || exit 1
+            echo "::error title=$PROTOCOL tests::Some tests fail only on $CANDIDATE"
+            exit 1
+          }
       - name: Report gas changes
+        if: "!cancelled() && contains(fromJSON(needs.plan.outputs.gas), matrix.protocol)"
         env:
           PROTOCOL: ${{ matrix.protocol }}
           BASELINE: ${{ needs.plan.outputs.baseline }}
@@ -174,8 +201,8 @@ jobs:
           THRESHOLD: "2"
         run: |
           echo "### $PROTOCOL gas changes" >> "$GITHUB_STEP_SUMMARY"
-          baseline="gas-$PROTOCOL-baseline/gas.txt"
-          candidate="gas-$PROTOCOL-candidate/gas.txt"
+          baseline="forge-$PROTOCOL-baseline/gas.txt"
+          candidate="forge-$PROTOCOL-candidate/gas.txt"
           if [[ ! -s $baseline || ! -s $candidate ]]; then
             echo "Comparison unavailable. Check both Forge runs." >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -212,7 +239,7 @@ jobs:
             echo "::warning title=$PROTOCOL gas::$flagged flows changed by at least $THRESHOLD%"
           fi
   notify:
-    needs: [plan, lane, gas]
+    needs: [plan, lane, compare]
     if: >-
       failure() && !cancelled() &&
       github.event_name == 'schedule' &&
@@ -233,5 +260,5 @@ jobs:
           unfurl_media: false
           text: |-
             *Nightly compatibility check failed*${{ needs.plan.outputs.baseline && format(' ({0} → {1})', needs.plan.outputs.baseline, needs.plan.outputs.candidate) || '' }} <!subteam^S0BT5EDTRRS|oncall-chain>
-            plan: ${{ needs.plan.result }} · lane: ${{ needs.lane.result }} · gas: ${{ needs.gas.result }}
+            plan: ${{ needs.plan.result }} · lane: ${{ needs.lane.result }} · compare: ${{ needs.compare.result }}
             <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View failed run>

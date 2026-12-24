@@ -68,13 +68,16 @@ fn failure(output: Output, expected: &str) {
 fn forge_matrix() {
     assert_eq!(
         plan(&forge()),
-        "lanes=[{\"check\":\"forge\",\"lane\":\"baseline\",\"protocol\":\"example\"},{\"check\":\"forge\",\"lane\":\"candidate\",\"protocol\":\"example\"}]\ngas=[\"example\"]\n"
+        "lanes=[{\"check\":\"forge\",\"lane\":\"baseline\",\"protocol\":\"example\"},{\"check\":\"forge\",\"lane\":\"candidate\",\"protocol\":\"example\"}]\nforge=[\"example\"]\ngas=[\"example\"]\n"
     );
 }
 
 #[test]
 fn labels_add_no_jobs() {
-    assert_eq!(plan(&format!("{HEADER}{LABEL}")), "lanes=[]\ngas=[]\n");
+    assert_eq!(
+        plan(&format!("{HEADER}{LABEL}")),
+        "lanes=[]\nforge=[]\ngas=[]\n"
+    );
 }
 
 #[test_case("", "no addresses or checks")]
@@ -417,12 +420,13 @@ case "$1" in
     if test -n "${REPORT_PADDING:-}"; then
         printf '%*s' "$REPORT_PADDING" '' >> "$results/tests.json"
     fi
-    if test "${TEST_STATUS:-}" = Failure; then exit 1; fi
+    if test -n "${LANE_EXIT:-}"; then exit "$LANE_EXIT"; fi
     echo '##[error]legacy'
     echo '::error::protocol'
     printf '\r::notice::test\n' >&2
     if test -n "${NAMED:-}"; then mkdir "$results/snapshots"; echo '{"add":"91610","value":"99999999999999999999999"}' > "$results/snapshots/Hub.json"; fi
-    if test -n "${SYMLINK_SNAPSHOT:-}"; then ln -s /etc/passwd "$results/snapshot"; else
+    if test -n "${EMPTY_SNAPSHOT:-}"; then : > "$results/snapshot"
+    elif test -n "${SYMLINK_SNAPSHOT:-}"; then ln -s /etc/passwd "$results/snapshot"; else
         printf 'C:test() (gas: 7)\nC:fuzz(uint256) (runs: 256, μ: 9, ~: 8)\nC:invariant() (runs: 1, calls: 2, reverts: 3)\n' > "$results/snapshot"
     fi ;;
 esac"#,
@@ -515,6 +519,26 @@ esac"#,
     );
     let failed = forge("T15").env("TEST_STATUS", "Failure").output().unwrap();
     assert_eq!(failed.status.code(), Some(10));
+    assert_eq!(
+        fs::read_to_string(root.join("tests.json")).unwrap(),
+        r#"{"suite":{"test_results":{"test()":{"status":"Failure","reason":null}}}}"#
+    );
+    fs::remove_file(root.join("gas.txt")).unwrap();
+    // Failing gas tests leave no rows, which must not hide the test results.
+    let failed = forge("T15")
+        .envs([("TEST_STATUS", "Failure"), ("EMPTY_SNAPSHOT", "1")])
+        .output()
+        .unwrap();
+    assert_eq!(failed.status.code(), Some(10));
+    assert!(!root.join("gas.txt").exists());
+    failure(
+        forge("T15").env("EMPTY_SNAPSHOT", "1").output().unwrap(),
+        "invalid gas snapshot",
+    );
+    failure(
+        forge("T15").env("LANE_EXIT", "1").output().unwrap(),
+        "lane setup failed",
+    );
     failure(
         forge("T15").env("SYMLINK_SNAPSHOT", "1").output().unwrap(),
         "invalid gas snapshot",
@@ -534,5 +558,76 @@ esac"#,
     assert_eq!(
         fs::read_to_string(root.join("gas.txt")).unwrap(),
         "Hub.add\t91610\n"
+    );
+}
+
+/// Forge results of one suite, with a reason for each failure.
+fn report(root: &Path, name: &str, tests: &[(&str, &str)]) {
+    let results: Vec<_> = tests
+        .iter()
+        .map(|(test, status)| {
+            format!(r#""{test}":{{"status":"{status}","reason":"a|b\n<c>","logs":[]}}"#)
+        })
+        .collect();
+    let json = format!(
+        r#"{{"test/A.t.sol:A":{{"duration":"1ms","test_results":{{{}}}}}}}"#,
+        results.join(",")
+    );
+    fs::write(root.join(name), json).unwrap();
+}
+
+#[test_case(&[("ok()", "Success"), ("bad()", "Failure")], &[("ok()", "Success"), ("bad()", "Failure")] => (0, 0, 1); "fails on both")]
+#[test_case(&[("ok()", "Success"), ("bad()", "Failure")], &[("ok()", "Failure"), ("bad()", "Failure")] => (10, 1, 1); "new failure")]
+#[test_case(&[("ok()", "Success"), ("bad()", "Failure")], &[("ok()", "Success"), ("bad()", "Success")] => (0, 0, 0); "fixed")]
+#[test_case(&[("ok()", "Success"), ("skip()", "Skipped")], &[("ok()", "Skipped"), ("skip()", "Failure")] => (10, 1, 0); "skipped before")]
+#[test_case(&[("ok()", "Success")], &[("setUp()", "Failure")] => (10, 1, 0); "candidate setup")]
+fn compares_tests_by_name(
+    baseline: &[(&str, &str)],
+    candidate: &[(&str, &str)],
+) -> (i32, usize, usize) {
+    let dir = tempdir().unwrap();
+    report(dir.path(), "baseline.json", baseline);
+    report(dir.path(), "candidate.json", candidate);
+    let output = compare(dir.path());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let rows = |title: &str| {
+        let table = text.split("\n\n").find(|table| table.contains(title));
+        table.map_or(0, |table| table.matches("| test/A.t.sol:A.").count())
+    };
+    (
+        output.status.code().unwrap(),
+        rows("| Fails only on T15 |"),
+        rows("| Fails on both T14 and T15 |"),
+    )
+}
+
+fn compare(root: &Path) -> Output {
+    cli(root)
+        .args(["compare", "baseline.json", "candidate.json"])
+        .args(["--forks", "T14", "T15"])
+        .output()
+        .unwrap()
+}
+
+#[test_case("setUp()")]
+#[test_case("constructor()")]
+fn comparison_covers_setup_failures_and_untrusted_text(setup: &str) {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    report(root, "candidate.json", &[("test_a()", "Failure")]);
+    report(root, "baseline.json", &[(setup, "Failure")]);
+    failure(compare(root), "no test passes on T14");
+    // The suite did not run on the baseline, so its failures are not new.
+    fs::write(
+        root.join("baseline.json"),
+        r#"{"test/A.t.sol:A":{"test_results":{"SETUP":{"status":"Failure","reason":null}}},"B":{"test_results":{"test()":{"status":"Success","reason":null}}}}"#
+            .replace("SETUP", setup),
+    )
+    .unwrap();
+    assert_eq!(
+        success(compare(root)),
+        "0 tests fail only on T15, 1 fail on both T14 and T15.\n\n\
+         | Fails on both T14 and T15 | Reason |\n| --- | --- |\n\
+         | test/A.t.sol:A.test_a() | ab c |\n"
     );
 }
