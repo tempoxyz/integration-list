@@ -11,3 +11,6 @@ source = [
 "0x0729e2a4716d9f7dd17858d5d504426d228697f7" = "Relay Router"
 "0x5567954cd026cebfe486062cb75848e0f1c12e58" = "Relay Approval Proxy"
 "0x4cd00e387622c35bddb9b4c962c136462338bc31" = "Relay Depository"
+"0xb92fe925dc43a0ecde6c8b1a2709c170ec4fff4f" = "Relay Router V3"
+"0xccc88a9d1b4ed6b0eaba998850414b24f1c315be" = "Relay Approval Proxy V3"
+"0xf70da97812cb96acdf810712aa562db8dfa3dbef" = "Relay Solver"
