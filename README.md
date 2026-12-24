@@ -162,7 +162,8 @@ When both runs pass, its summary lists each changed flow and flags changes of 2%
 
 ### Reproduce a regression
 
-Run `./regressions aave` for [all Aave cases](protocols/aave/README.md#run-all-checks).
+Run `./regressions aave` for [all Aave cases](protocols/aave/README.md#run-all-checks), and
+`./regressions calls` for [calldata with extra bytes](tests/calls/calldata.sh) that partners send.
 To add a project locally, put one Bash script per case in `tests/<project>/` and
 run `./regressions <project>`. No manifest or runner edits are needed.
 
