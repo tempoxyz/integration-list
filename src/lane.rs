@@ -1,9 +1,9 @@
 use crate::manifest::{Manifest, ensure_matches};
 use clap::{Args, ValueEnum};
 use eyre::{OptionExt, Result, WrapErr, bail, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashSet},
     fs::{self, Permissions},
     io::{self, BufRead, BufReader, Read, Seek, Write},
     os::unix::fs::PermissionsExt,
@@ -33,6 +33,7 @@ git submodule foreach --quiet --recursive 'git archive --format=tar --prefix="$d
 const SETUP_TIMEOUT_SECS: u64 = 2 * 60;
 const MAX_REPORT_BYTES: u64 = 64_000_000;
 const MAX_SNAPSHOT_BYTES: u64 = 8_000_000;
+const MAX_REPORT_ROWS: usize = 500;
 
 /// Run one protocol check in a digest-pinned container.
 #[derive(Args)]
@@ -171,33 +172,103 @@ impl Run {
         if self.check == Check::Script && status.code() == Some(i32::from(PROTOCOL_FAILURE)) {
             return Ok(ExitCode::from(PROTOCOL_FAILURE));
         }
-        if self.check == Check::Forge {
-            let report = dir.join("tests.json");
-            check_output(&report, MAX_REPORT_BYTES)?;
-            let suites: HashMap<String, Suite> = serde_json::from_slice(&fs::read(report)?)?;
-            let mut passed = false;
-            for test in suites
-                .values()
-                .flat_map(|suite| suite.test_results.values())
-            {
-                match test.status {
-                    Status::Skipped => {}
-                    Status::Success => passed = true,
-                    Status::Failure => {
-                        ensure!(status.code() == Some(1), "unexpected Forge exit {status}");
-                        return Ok(ExitCode::from(PROTOCOL_FAILURE));
-                    }
-                }
-            }
-            ensure!(passed, "no Forge tests passed");
-        }
         ensure!(status.success(), "lane setup failed with {status}");
+        let mut failed = false;
+        if self.check == Check::Forge {
+            let report = read_report(&dir.join("tests.json"))?;
+            failed = report.has(Status::Failure);
+            ensure!(
+                failed || report.has(Status::Success),
+                "no Forge tests passed"
+            );
+            fs::write("tests.json", serde_json::to_vec(&report)?)
+                .wrap_err("saving test results")?;
+        }
         if gas {
             let table = gas_table(&dir).wrap_err("invalid gas snapshot")?;
             fs::write("gas.txt", table).wrap_err("saving gas snapshot")?;
         }
-        Ok(ExitCode::SUCCESS)
+        Ok(if failed {
+            ExitCode::from(PROTOCOL_FAILURE)
+        } else {
+            ExitCode::SUCCESS
+        })
     }
+}
+
+/// Compare the `tests.json` files of two Forge runs by test.
+#[derive(Args)]
+pub(crate) struct Compare {
+    /// Results on the baseline hardfork.
+    baseline: PathBuf,
+    /// Results on the candidate hardfork.
+    candidate: PathBuf,
+    /// Baseline and candidate hardfork names for the report.
+    #[arg(long, num_args = 2, required = true)]
+    forks: Vec<String>,
+}
+
+impl Compare {
+    /// Print a Markdown report. Return exit code 10 if a test fails only on the candidate.
+    pub fn execute(self) -> Result<ExitCode> {
+        let baseline = read_report(&self.baseline)?;
+        let candidate = read_report(&self.candidate)?;
+        let [from, to] = self.forks.as_slice() else {
+            bail!("expected two hardforks");
+        };
+        ensure!(baseline.has(Status::Success), "no test passes on {from}");
+        let (mut breaking, mut known) = (Vec::new(), Vec::new());
+        for (suite, test, result) in candidate.tests() {
+            if result.status != Status::Failure {
+                continue;
+            }
+            // A failing setUp() hides the suite's other tests.
+            let before = baseline
+                .get(suite, test)
+                .or_else(|| baseline.get(suite, "setUp()"));
+            let rows = if before.is_some_and(|before| before.status == Status::Failure) {
+                &mut known
+            } else {
+                &mut breaking
+            };
+            let reason = result.reason.as_deref().unwrap_or_default();
+            rows.push(format!(
+                "| {} | {} |",
+                cell(&format!("{suite}.{test}")),
+                cell(reason)
+            ));
+        }
+        println!(
+            "{} tests fail only on {to}, {} fail on both {from} and {to}.",
+            breaking.len(),
+            known.len()
+        );
+        for (title, rows) in [
+            (format!("Fails only on {to}"), &breaking),
+            (format!("Fails on both {from} and {to}"), &known),
+        ] {
+            if !rows.is_empty() {
+                println!("\n| {title} | Reason |\n| --- | --- |");
+                rows.iter()
+                    .take(MAX_REPORT_ROWS)
+                    .for_each(|row| println!("{row}"));
+            }
+        }
+        Ok(if breaking.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(PROTOCOL_FAILURE)
+        })
+    }
+}
+
+/// Keep untrusted text within one Markdown table cell.
+fn cell(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .filter(|c| !"|<>`[]".contains(*c))
+        .take(200)
+        .collect()
 }
 
 /// Write `name<TAB>gas` rows from `vm.snapshotGas` groups, or from `forge snapshot` totals
@@ -248,21 +319,48 @@ fn gas_table(dir: &Path) -> Result<String> {
         .collect())
 }
 
-#[derive(Deserialize)]
-struct Suite {
-    test_results: HashMap<String, Test>,
+/// Forge test results by suite, without logs and traces.
+#[derive(Serialize, Deserialize)]
+struct Report(BTreeMap<String, Suite>);
+
+impl Report {
+    fn tests(&self) -> impl Iterator<Item = (&str, &str, &Test)> {
+        self.0.iter().flat_map(|(suite, results)| {
+            let tests = results.test_results.iter();
+            tests.map(move |(test, result)| (suite.as_str(), test.as_str(), result))
+        })
+    }
+
+    fn get(&self, suite: &str, test: &str) -> Option<&Test> {
+        self.0.get(suite)?.test_results.get(test)
+    }
+
+    fn has(&self, status: Status) -> bool {
+        self.tests().any(|(_, _, result)| result.status == status)
+    }
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
+struct Suite {
+    test_results: BTreeMap<String, Test>,
+}
+
+#[derive(Serialize, Deserialize)]
 struct Test {
     status: Status,
+    reason: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 enum Status {
     Success,
     Failure,
     Skipped,
+}
+
+fn read_report(path: &Path) -> Result<Report> {
+    check_output(path, MAX_REPORT_BYTES)?;
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 
 fn check_output(path: &Path, max_bytes: u64) -> Result<()> {

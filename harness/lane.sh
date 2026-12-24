@@ -22,7 +22,9 @@ if [[ $check == forge ]]; then
   args=(--network tempo --hardfork "tempo:$fork" --fuzz-seed 0x1)
   libraries=()
   if [[ -n $7 ]]; then libraries=(FOUNDRY_LIBRARIES="$7"); fi
-  env FOUNDRY_PROFILE="$5" "${libraries[@]}" forge test "${args[@]}" --json-file /results/tests.json || exit
+  # The report lists failing tests. Forge writes none if it cannot run them.
+  env FOUNDRY_PROFILE="$5" "${libraries[@]}" forge test "${args[@]}" --json-file /results/tests.json ||
+    [[ -s /results/tests.json ]] || exit 1
   if [[ -z $6 ]]; then exit 0; fi
   # Record fresh vm.snapshotGas groups instead of comparing them with committed ones.
   # Failing gas tests drop out of the snapshot, so the comparison shows them as removed.

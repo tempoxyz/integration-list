@@ -92,7 +92,7 @@ gas = "gas"
 
 - **profile** selects the Foundry profile for `forge test`, defaulting to `default`. Empty or
   fully skipped suites are invalid.
-- **gas** names a Foundry profile to run with `forge snapshot` after the tests pass. Gas comes
+- **gas** names a Foundry profile to run with `forge snapshot` after the tests. Gas comes
   from the `vm.snapshotGas` groups it writes to `snapshots/`, or from per-test totals (the
   median for fuzz tests) when there are none. Committed snapshots are not checked, and failing
   gas tests are left out.
@@ -126,6 +126,10 @@ invalidate the run. A node crash during the script fails the check.
 | Breaking | Only the candidate failed. |
 | Invalid run | Setup failed or evidence was missing. Fix the cause and retry. |
 
+Forge results are compared by test. The nightly fails only if a test fails on the candidate but
+not on the baseline, and its summary also lists the tests that fail on both. A baseline without
+any passing test is an invalid run.
+
 Checks start as advisory. Only scripts can hold a release,
 after 30 consecutive compatible nights, Tempo approval and `tier = "blocking"`.
 Three consecutive broken baseline nights revoke approval. Setup failures never
@@ -154,11 +158,13 @@ It requires a release bundle by default. Pass `--compat` for a PR bundle.
 tempo-integration run protocols/example/manifest.toml --check script --bundle "$BUNDLE"
 ```
 
-The CLI exits with 10 for protocol failures. With `gas` set, a passing run writes `gas.txt`
-with one `name<TAB>gas` row per flow. The [compatibility workflow](.github/workflows/compat.yml)
-runs Forge nightly on the active mainnet hardfork and the next one, using the latest Foundry
-release once its build attestation verifies.
-When both runs pass, its summary lists each changed flow and flags changes of 2% or more.
+The CLI exits with 10 for protocol failures. Forge runs write `tests.json`, and `gas.txt` with one
+`name<TAB>gas` row per flow if `gas` is set. Pass the `tests.json` files of two runs to
+`tempo-integration compare` to list the tests that fail only on the second.
+The [compatibility workflow](.github/workflows/compat.yml) runs Forge nightly on the active
+mainnet hardfork and the next one, using the latest Foundry release once its build attestation
+verifies.
+Its summary lists each changed flow and flags changes of 2% or more.
 
 ### Reproduce a regression
 
