@@ -552,7 +552,7 @@ esac"#,
     assert!(logs.ends_with("| # #[error]legacy\n| ::error::protocol\n| ::notice::test\n"));
     assert_eq!(
         fs::read_to_string(root.join("gas.txt")).unwrap(),
-        "C:fuzz(uint256)\t8\nC:test()\t7\n"
+        "C:test()\t7\n"
     );
     success(forge("T15").env("NAMED", "1").output().unwrap());
     assert_eq!(

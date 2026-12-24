@@ -93,9 +93,9 @@ gas = "gas"
 - **profile** selects the Foundry profile for `forge test`, defaulting to `default`. Empty or
   fully skipped suites are invalid.
 - **gas** names a Foundry profile to run with `forge snapshot` after the tests. Gas comes
-  from the `vm.snapshotGas` groups it writes to `snapshots/`, or from per-test totals (the
-  median for fuzz tests) when there are none. Committed snapshots are not checked, and failing
-  gas tests are left out.
+  from the `vm.snapshotGas` groups it writes to `snapshots/`, or from per-test totals when
+  there are none. Committed snapshots are not checked. Fuzz tests and failing gas tests are
+  left out.
 - **libraries** lists pre-linked contracts as `path.sol:Library:0x…` strings.
 
 The runner sets `RPC_TEMPO` to `https://rpc.tempo.xyz`. Fork tests must use public endpoints.
@@ -165,6 +165,8 @@ The [compatibility workflow](.github/workflows/compat.yml) runs Forge nightly on
 mainnet hardfork and the next one, using the latest Foundry release once its build attestation
 verifies.
 Its summary lists each changed flow and flags changes of 2% or more.
+It also flags every `vm.snapshotGas` flow above the 30M gas limit of a Tempo transaction, even if
+its gas did not change.
 
 ### Reproduce a regression
 
