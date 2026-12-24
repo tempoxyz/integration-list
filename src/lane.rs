@@ -104,7 +104,8 @@ impl Run {
                 configure_lane(image, "forge", fork);
                 docker
                     .args([&spec.repo, &spec.rev, profile, gas])
-                    .arg(spec.libraries.join(","));
+                    .arg(spec.libraries.join(","))
+                    .arg(spec.path.as_deref().unwrap_or("."));
                 (&spec.rev, spec.gas.is_some())
             }
             Check::Script => {

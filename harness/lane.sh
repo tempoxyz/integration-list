@@ -19,17 +19,26 @@ fi
 
 if [[ $check == forge ]]; then
   export RPC_TEMPO=https://rpc.tempo.xyz
+  cd "./$8"
   args=(--network tempo --hardfork "tempo:$fork" --fuzz-seed 0x1)
+  # New state costs far more gas on Tempo, so raise Forge's default limit of 2^30 gas per test.
+  # Keep a limit that the suite sets itself.
+  gas_limit() {
+    if FOUNDRY_PROFILE="$1" forge config --json | grep '"gas_limit": 1073741824,' >/dev/null; then
+      echo --gas-limit=10000000000
+    fi
+  }
   libraries=()
   if [[ -n $7 ]]; then libraries=(FOUNDRY_LIBRARIES="$7"); fi
   # The report lists failing tests. Forge writes none if it cannot run them.
-  env FOUNDRY_PROFILE="$5" "${libraries[@]}" forge test "${args[@]}" --json-file /results/tests.json ||
+  env FOUNDRY_PROFILE="$5" "${libraries[@]}" forge test "${args[@]}" $(gas_limit "$5") \
+    --json-file /results/tests.json ||
     [[ -s /results/tests.json ]] || exit 1
   if [[ -z $6 ]]; then exit 0; fi
   # Record fresh vm.snapshotGas groups instead of comparing them with committed ones.
   # Failing gas tests drop out of the snapshot, so the comparison shows them as removed.
   rm -rf snapshots
-  FOUNDRY_PROFILE="$6" FORGE_SNAPSHOT_CHECK=false forge snapshot "${args[@]}" \
+  FOUNDRY_PROFILE="$6" FORGE_SNAPSHOT_CHECK=false forge snapshot "${args[@]}" $(gas_limit "$6") \
     --allow-failure --snap /results/snapshot || exit
   if compgen -G 'snapshots/*.json' >/dev/null; then
     mkdir /results/snapshots

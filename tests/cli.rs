@@ -158,6 +158,7 @@ fn rejects_invalid_listing(from: &str, to: &str, expected: &str) {
 #[test_case("gas = \"gas\"", "libraries = ['--ffi']", "invalid library")]
 #[test_case("gas = \"gas\"", "gas = true", "invalid type")]
 #[test_case("gas = \"gas\"", "gas = 'x;y'", "invalid profile")]
+#[test_case("gas = \"gas\"", "path = '../other'", "invalid path")]
 #[test_case("gas = \"gas\"", "extra = true", "unknown field")]
 #[test_case(
     "owners=['@example']",
@@ -369,7 +370,7 @@ fn lane_verifies_before_pull_and_isolates_outputs() {
         format!("src/B.sol:B:{ADDRESS}"),
     ];
     let dir = fixture(&format!(
-        "{}libraries = {libraries:?}\n[script]\n{SOURCE}command='true'\n",
+        "{}path = 'contracts/evm'\nlibraries = {libraries:?}\n[script]\n{SOURCE}command='true'\n",
         forge()
     ));
     let root = dir.path();
@@ -416,6 +417,7 @@ case "$1" in
     case "$image" in ghcr.io/foundry-rs/foundry@sha256:*) ;; *) exit 1 ;; esac
     test "$6" = gas
     test "$7" = "$EXPECTED_LIBRARIES"
+    test "$8" = contracts/evm
     printf '{"suite":{"test_results":{"test()":{"status":"%s"}}}}' "${TEST_STATUS:-Success}" > "$results/tests.json"
     if test -n "${REPORT_PADDING:-}"; then
         printf '%*s' "$REPORT_PADDING" '' >> "$results/tests.json"
