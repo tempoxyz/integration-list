@@ -113,16 +113,11 @@ impl Manifest {
         ensure!(entry.source.len() <= MAX_SOURCES, "too many sources");
         for source in &entry.source {
             check_source(&source.repo, &source.rev)?;
-            if let Some(path) = &source.path {
-                ensure_matches!(
-                    path,
-                    r"[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*",
-                    "path"
-                );
-            }
+            check_path(source.path.as_deref())?;
         }
         if let Some(forge) = &entry.forge {
             check_source(&forge.repo, &forge.rev)?;
+            check_path(forge.path.as_deref())?;
             for profile in forge.profile.iter().chain(&forge.gas) {
                 ensure_matches!(profile, "[A-Za-z0-9_-]{1,64}", "profile");
             }
@@ -211,6 +206,8 @@ pub(crate) struct Forge {
     pub repo: String,
     /// Full commit SHA shared with the optional private checkout.
     pub rev: String,
+    /// Directory with `foundry.toml`, for monorepos.
+    pub path: Option<String>,
     /// Foundry profile, defaulting to `default`.
     pub profile: Option<String>,
     /// Pre-linked Solidity libraries as path:contract:address.
@@ -245,6 +242,17 @@ fn check_source(repo: &str, rev: &str) -> Result<()> {
         "repo",
     );
     ensure_matches!(rev, "[0-9a-f]{40}", "rev");
+    Ok(())
+}
+
+fn check_path(path: Option<&str>) -> Result<()> {
+    if let Some(path) = path {
+        ensure_matches!(
+            path,
+            r"[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*",
+            "path"
+        );
+    }
     Ok(())
 }
 

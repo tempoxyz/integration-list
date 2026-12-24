@@ -90,6 +90,7 @@ rev = "0123456789abcdef0123456789abcdef01234567"
 gas = "gas"
 ```
 
+- **path** names the directory with `foundry.toml` in a monorepo.
 - **profile** selects the Foundry profile for `forge test`, defaulting to `default`. Empty or
   fully skipped suites are invalid.
 - **gas** names a Foundry profile to run with `forge snapshot` after the tests. Gas comes
@@ -99,6 +100,7 @@ gas = "gas"
 - **libraries** lists pre-linked contracts as `path.sol:Library:0x…` strings.
 
 The runner sets `RPC_TEMPO` to `https://rpc.tempo.xyz`. Fork tests must use public endpoints.
+It raises Forge's default gas limit per test to 10B, but keeps a `gas_limit` that your profile sets.
 See the [Aave manifest](protocols/aave/manifest.toml).
 
 ### RPC scripts
