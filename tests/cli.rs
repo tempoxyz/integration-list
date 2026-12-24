@@ -14,6 +14,7 @@ const HEADER: &str = "name='example'\nowners=['@example']\n";
 const ADDRESS: &str = "0xABababababababababababababababababababab";
 const LABEL: &str = "[addresses.mainnet]\n'0xABababababababababababababababababababab'='Pool'\n";
 const BUNDLE: &str = "ghcr.io/tempoxyz/tempo-integration@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const FORGE: &str = "ghcr.io/foundry-rs/foundry@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const MANIFEST_PATH: &str = "protocols/example/manifest.toml";
 const LISTING: &str = "display_name='Example Pool'\nsource={repo='https://github.com/example/protocol',rev='8123456789abcdef0123456789abcdef01234567'}\n";
 
@@ -71,16 +72,9 @@ fn forge_matrix() {
     );
 }
 
-#[test_case("")]
-#[test_case("[shadow]\nenabled=false")]
-#[test_case("[shadow]\nenabled=true")]
-#[test_case("[shadow]\ncontracts=['0xabababababababababababababababababababab']")]
-#[test_case("[shadow]\nchain='moderato'\ncontracts=['0xabababababababababababababababababababab']")]
-fn no_forge_or_script_jobs(shadow: &str) {
-    assert_eq!(
-        plan(&format!("{HEADER}{LABEL}{shadow}")),
-        "lanes=[]\ngas=[]\n"
-    );
+#[test]
+fn labels_add_no_jobs() {
+    assert_eq!(plan(&format!("{HEADER}{LABEL}")), "lanes=[]\ngas=[]\n");
 }
 
 #[test_case("", "no addresses or checks")]
@@ -91,21 +85,12 @@ fn no_forge_or_script_jobs(shadow: &str) {
 #[test_case("[addresses]", "empty networks")]
 #[test_case("[addresses.mainnet]", "empty address list")]
 #[test_case("[addresses.mainnet]\n'0x1'='Pool'", "invalid address")]
-#[test_case("[shadow]\nenabled=true", "select a registered shadow chain")]
-#[test_case("[shadow]\nenabled='false'", "untagged enum")]
-#[test_case("[shadow]\nenabled=true\ncontracts=[]", "untagged enum")]
-#[test_case("[shadow]\nchain='mainnet'\ncontracts=['0x1']", "invalid address")]
-#[test_case("[shadow]\nchain='moderato'\ncontracts=[]", "invalid contracts")]
+#[test_case("[shadow]\nenabled=true", "unknown field")]
 #[test_case("[script]\ncommand='true'", "missing field")]
 fn rejects_invalid_fields(fields: &str, expected: &str) {
     failure(validate(&fixture(&format!("{HEADER}{fields}"))), expected);
 }
 
-#[test_case(
-    "Pool'",
-    "Pool'\n[shadow]\nenabled=false\nchain='mainnet'",
-    "disabled shadow has a chain"
-)]
 #[test_case("0xAB", "0xAG", "invalid address")]
 #[test_case("0xAB", "0XAB", "invalid address")]
 #[test_case("Pool", "", "invalid label")]
@@ -125,7 +110,7 @@ fn rejects_invalid_fields(fields: &str, expected: &str) {
 #[test_case(
     "[addresses.mainnet]",
     "tier='blocking'\n[addresses.mainnet]",
-    "blocking requires script or shadow"
+    "blocking requires script"
 )]
 fn rejects_invalid_registration(from: &str, to: &str, expected: &str) {
     let text = format!("{HEADER}{LABEL}").replace(from, to);
@@ -181,16 +166,6 @@ fn rejects_invalid_forge(from: &str, to: &str, expected: &str) {
 }
 
 #[test]
-fn shadow_adds_no_jobs_to_the_script_matrix() {
-    assert_eq!(
-        plan(&format!(
-            "{HEADER}[script]\n{SOURCE}command='bash scripts/check.sh'\n{LABEL}[shadow]\nenabled=true"
-        )),
-        "lanes=[{\"check\":\"script\",\"lane\":\"baseline\",\"protocol\":\"example\"},{\"check\":\"script\",\"lane\":\"candidate\",\"protocol\":\"example\"}]\ngas=[]\n"
-    );
-}
-
-#[test]
 fn label_only_entries_do_not_count_toward_the_job_limit() {
     let dir = fixture(&format!("{HEADER}{LABEL}"));
     let forge = forge();
@@ -217,30 +192,12 @@ fn claims_are_unique_per_chain() {
     write_protocol(&dir, "other", &conflict.replace("mainnet", "moderato"));
     assert_eq!(success(validate(&dir)), "Validated 2 protocols\n");
     let lower = ADDRESS.to_lowercase();
-    for registration in [
-        format!("{LABEL}'{lower}'='Duplicate'"),
-        format!("[shadow]\nchain='mainnet'\ncontracts=['{ADDRESS}','{lower}']"),
-    ] {
-        write_protocol(&dir, "example", &format!("{HEADER}{registration}"));
-        failure(validate(&dir), "duplicate address");
-    }
-}
-
-#[test]
-fn replay_limit_applies_to_the_selected_network() {
-    let labels: String = (0..65)
-        .map(|i| format!("'0x{i:040x}'='Pool {i}'\n"))
-        .collect();
-    let text = format!("{HEADER}[addresses.mainnet]\n{labels}");
-    let dir = fixture(&text);
-    assert_eq!(success(validate(&dir)), "Validated 1 protocols\n");
-    write_protocol(&dir, "example", &format!("{text}[shadow]\nenabled=true"));
-    failure(validate(&dir), "invalid contracts");
-    let both = format!("{text}[addresses.moderato]\n'{ADDRESS}'='Other'\n[shadow]\nenabled=true\n");
-    write_protocol(&dir, "example", &both);
-    failure(validate(&dir), "invalid contracts");
-    write_protocol(&dir, "example", &format!("{both}chain='moderato'"));
-    assert_eq!(success(validate(&dir)), "Validated 1 protocols\n");
+    write_protocol(
+        &dir,
+        "example",
+        &format!("{HEADER}{LABEL}'{lower}'='Duplicate'"),
+    );
+    failure(validate(&dir), "duplicate address");
 }
 
 #[test]
@@ -291,7 +248,7 @@ fn review_uses_merged_project_owners_and_tier() {
     }
     for paths in [
         ".github/CODEOWNERS".to_owned(),
-        "harness/forge.toml".to_owned(),
+        "harness/forge.sh".to_owned(),
         format!("{MANIFEST_PATH}\0src/main.rs\0"),
         format!("{MANIFEST_PATH}\0protocols/other/README.md"),
     ] {
@@ -301,7 +258,7 @@ fn review_uses_merged_project_owners_and_tier() {
         );
     }
     propose(&format!(
-        "{HEADER}tier='blocking'\n{LABEL}[shadow]\nenabled=true"
+        "{HEADER}tier='blocking'\n[script]\n{SOURCE}command='true'\n{LABEL}"
     ));
     failure(review("@alice", MANIFEST_PATH), "Tempo owns tier");
     let pilot = forge().replace("'@example'", "");
@@ -330,10 +287,7 @@ fn executable(root: &Path, name: &str, body: &str) {
 fn plans_keep_forge_and_scripts_independent() {
     let script = format!("[script]\n{SOURCE}command='true'\n");
     let blocking = format!("tier='blocking'\n{}", forge());
-    failure(
-        validate(&fixture(&blocking)),
-        "blocking requires script or shadow",
-    );
+    failure(validate(&fixture(&blocking)), "blocking requires script");
     success(validate(&fixture(&format!("{blocking}{script}"))));
     let dir = fixture(&format!("{}{script}", forge()));
     let filtered = |args: &[&str]| {
@@ -361,10 +315,6 @@ fn plans_keep_forge_and_scripts_independent() {
     failure(
         filtered(&["forge", "--forks", "T14", "T14"]),
         "Forge comparison requires distinct hardforks",
-    );
-    failure(
-        filtered(&["forge", "--forks", "T14", "T999"]),
-        "Forge unavailable for T999",
     );
 }
 
@@ -429,7 +379,11 @@ fn lane_verifies_before_pull_and_isolates_outputs() {
         cmd
     };
     let script = |bundle: &str| run("script", "--bundle", bundle);
-    let forge = |fork: &str| run("forge", "--hardfork", fork);
+    let forge = |fork: &str| {
+        let mut cmd = run("forge", "--hardfork", fork);
+        cmd.args(["--image", FORGE]);
+        cmd
+    };
     executable(root, "cosign", "echo \"$@\" > verification; exit 1");
     executable(
         root,
@@ -537,8 +491,15 @@ esac"#,
     assert_eq!(failed.status.code(), Some(10));
     executable(root, "cosign", "exit 1");
     failure(
-        forge("T999").output().unwrap(),
-        "Forge unavailable for T999",
+        run("forge", "--hardfork", "T15").output().unwrap(),
+        "forge requires --image",
+    );
+    failure(
+        run("forge", "--hardfork", "T15")
+            .args(["--image", "ghcr.io/foundry-rs/foundry:stable"])
+            .output()
+            .unwrap(),
+        "invalid Forge image",
     );
     failure(
         run("forge", "--bundle", BUNDLE).output().unwrap(),

@@ -17,12 +17,12 @@ deployment_input() {
   printf %s "$input"
 }
 
+# Foundry v1.11.0 by index digest, so regressions reproduce without credentials or upstream releases.
+FORGE_IMAGE=ghcr.io/foundry-rs/foundry@sha256:73cea6c040a2389ba81024b192450226be495638e390d3aa1a943c69b4d94610
+
 with_forge() {
-  local image
-  image=$(sed -n 's/^image = "\(.*\)"$/\1/p' harness/forge.toml)
-  [[ $image =~ ^ghcr\.io/foundry-rs/foundry@sha256:[0-9a-f]{64}$ ]] || { echo "Invalid Forge image pin" >&2; return 1; }
   docker run --rm -i --cap-drop=ALL --security-opt=no-new-privileges --workdir /tmp \
-    "$@" --entrypoint bash "$image" -euo pipefail
+    "$@" --entrypoint bash "$FORGE_IMAGE" -euo pipefail
 }
 
 use_tempo() {

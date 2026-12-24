@@ -60,7 +60,7 @@ source = { repo = "https://github.com/example/protocol", rev = "0123456789abcdef
   every verified file on [contracts.tempo.xyz](https://contracts.tempo.xyz) outside `lib/`
   and `node_modules/` equals the file at `rev`. An EIP-1967 proxy and its implementation
   must both match. A proxy whose main file is under `lib/` gets no link.
-- **Repository** links the project to the first `source.repo` that at least one address links to.
+- **Repositories** link the project to every `source.repo` that at least one address links to.
 
 For outside PRs, CI also reports whether the author is a public member of the account that
 owns `source.repo` or merged a PR in its repositories in the last year. Code owners use it when reviewing.
@@ -69,7 +69,7 @@ Run `cargo run --locked -- validate --online` to print these checks.
 The [publish workflow](.github/workflows/publish.yml) publishes `registry.json` as the
 [latest release](https://github.com/tempoxyz/integration-list/releases/latest/download/registry.json)
 when it changes, checking after each merge and nightly, keeping the last copy if a check cannot run. Each project has
-`display_name`, `repo` and `networks.<network>.<address>` with a `label` and an
+`display_name`, `repos` and `networks.<network>.<address>` with a `label` and an
 optional `source` of `repo`, `rev` and `path`. Absent checks omit their fields.
 
 ## Optional checks
@@ -78,26 +78,9 @@ Append any combination of these sections, with or without labels. For public
 Forge and script checks, set `repo` to a public GitHub URL and `rev` to a full
 lowercase commit SHA. Update `rev` by PR. Never include secrets or private URLs.
 
-### Shadow replay
-
-Replay recent blocks touching the registered contracts. Replay uses the sole
-registered network or defaults to mainnet when both are listed.
-
-```toml
-[shadow]
-enabled = true
-```
-
-For a subset or unlabeled contracts, replace `enabled` with
-`contracts = ["0x1111111111111111111111111111111111111111"]`. Explicit lists
-default to mainnet. Add `chain = "moderato"` to either form for testnet.
-Watch up to 64 addresses on one network. State differences count at the changed
-address, including candidate-only writes. Transaction findings also apply to
-watched addresses the transaction read or changed on the canonical chain.
-
 ### Forge tests and gas snapshots
 
-Compare hardforks using the same [pinned Forge image](harness/forge.toml) and fuzz seed.
+Compare hardforks using the same [Forge image](harness/forge.sh) and fuzz seed.
 Forge executes its embedded Tempo revision. Results are always advisory.
 
 ```toml
@@ -138,16 +121,16 @@ invalidate the run. A node crash during the script fails the check.
 
 | Result | Meaning |
 | --- | --- |
-| Compatible | Both runs passed, or replay found no regression with sufficient coverage. |
+| Compatible | Both runs passed. |
 | Broken | The baseline failed. Investigate it before comparing revisions. |
-| Breaking | Only the candidate failed, or replay found a regression. |
-| Inconclusive | Replay had insufficient coverage, such as no matching blocks. |
+| Breaking | Only the candidate failed. |
 | Invalid run | Setup failed or evidence was missing. Fix the cause and retry. |
 
-Checks start as advisory. Only scripts and shadow replay can hold a release,
+Checks start as advisory. Only scripts can hold a release,
 after 30 consecutive compatible nights, Tempo approval and `tier = "blocking"`.
 Three consecutive broken baseline nights revoke approval. Setup failures never
-count toward demotion. Tempo's network-wide replay runs separately.
+count toward demotion. Tempo's network-wide replay of recent blocks runs separately
+and covers every contract.
 
 ## Run locally
 
@@ -159,7 +142,7 @@ without credentials. The last command runs the public Aave suite.
 cargo install --locked --path .
 tempo-integration validate
 tempo-integration plan --check forge --forks T14 T15
-tempo-integration run protocols/aave/manifest.toml --check forge --hardfork T15
+tempo-integration run protocols/aave/manifest.toml --check forge --hardfork T15 --image "$(harness/forge.sh)"
 ```
 
 For scripts, install Cosign and set `BUNDLE` to a signed
@@ -173,7 +156,8 @@ tempo-integration run protocols/example/manifest.toml --check script --bundle "$
 
 The CLI exits with 10 for protocol failures. With `gas` set, a passing run writes `gas.txt`
 with one `name<TAB>gas` row per flow. The [compatibility workflow](.github/workflows/compat.yml)
-runs Forge nightly on the two newest hardforks in [harness/forge.toml](harness/forge.toml).
+runs Forge nightly on the active mainnet hardfork and the next one, using the latest Foundry
+release once its build attestation verifies.
 When both runs pass, its summary lists each changed flow and flags changes of 2% or more.
 
 ### Reproduce a regression
@@ -188,7 +172,7 @@ a subdirectory. Only run reviewed scripts on a disposable machine without creden
 These local checks run outside registry CI and release gates.
 
 Source [harness/regressions.sh](harness/regressions.sh) to load pinned deployment
-bytecode, run a script in the pinned [Forge container](tests/aave/hub.sh), or
+bytecode, run a script in a pinned [Forge container](tests/aave/hub.sh), or
 start a [fresh Tempo node](tests/aave/t17.sh) for a specific fork.
 
 ### Replay Ethereum user flows
@@ -222,6 +206,7 @@ Check out your manifest on a disposable GitHub-hosted Ubuntu runner. Pin the
     hardfork: T15
 ```
 
+Forge checks use the latest verified Foundry release unless `image` sets an index digest.
 For scripts, use `check: script` and replace `hardfork` with `bundle`.
 Set `compat: true` for a PR bundle. The default requires a release bundle.
 For private source, point `checkout` (CLI `--checkout`) at a local repository
@@ -240,10 +225,6 @@ exports tracked files and submodules, not untracked files. Private runs never af
   Supply signed bundle digests as `baseline` and `candidate` for `script` (default)
   or distinct hardfork names for `forge`.
   Set `compat=true` only for a PR candidate. The baseline must be a release.
-- For a Forge upgrade, run `docker buildx imagetools inspect ghcr.io/foundry-rs/foundry:<tag>`.
-  Verify `tempo-evm` in the release's `Cargo.lock`. Update the index digest and
-  supported forks in [harness/forge.toml](harness/forge.toml), then rebuild and test both forks.
-  The nightly Forge comparison uses the last two forks listed there.
 
 ## License
 

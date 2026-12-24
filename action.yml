@@ -1,5 +1,5 @@
 name: Tempo integration lane
-description: Run a protocol check with pinned Forge or a signed RPC bundle on a disposable Linux runner
+description: Run a protocol check with verified Forge or a signed RPC bundle on a disposable Linux runner
 inputs:
   manifest:
     description: Path to protocols/NAME/manifest.toml
@@ -19,7 +19,11 @@ inputs:
     default: "false"
     required: false
   hardfork:
-    description: Hardfork with an upstream Forge pin for advisory checks
+    description: Hardfork for Forge checks
+    required: false
+  image:
+    description: Foundry image by index digest for Forge checks, defaulting to the latest verified release
+    default: ""
     required: false
 runs:
   using: composite
@@ -32,6 +36,8 @@ runs:
         CHECK: ${{ inputs.check }}
         SOURCE_CHECKOUT: ${{ inputs.checkout }}
         FORK: ${{ inputs.hardfork }}
+        IMAGE: ${{ inputs.image }}
+        GH_TOKEN: ${{ github.token }}
         BUNDLE: ${{ inputs.bundle }}
         COMPAT: ${{ inputs.compat }}
       run: |
@@ -42,5 +48,9 @@ runs:
         if [[ -n "$BUNDLE" ]]; then args+=(--bundle "$BUNDLE"); fi
         if [[ $CHECK == script && -n "$BUNDLE" && $COMPAT == true ]]; then args+=(--compat); fi
         if [[ -n "$FORK" ]]; then args+=(--hardfork "$FORK"); fi
+        if [[ $CHECK == forge ]]; then
+          image=${IMAGE:-$("$GITHUB_ACTION_PATH/harness/forge.sh")}
+          args+=(--image "$image")
+        fi
         if [[ -n "$SOURCE_CHECKOUT" ]]; then args+=(--checkout "$SOURCE_CHECKOUT"); fi
         "$GITHUB_ACTION_PATH/target/debug/tempo-integration" run "${args[@]}"

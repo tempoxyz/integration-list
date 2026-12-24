@@ -1,7 +1,7 @@
 name: Compatibility
-run-name: Registry ${{ inputs.registry || github.sha }} · ${{ inputs.check || 'forge' }} compatibility for ${{ inputs.candidate || 'the newest Forge hardfork' }}
+run-name: Registry ${{ inputs.registry || github.sha }} · ${{ inputs.check || 'forge' }} compatibility for ${{ inputs.candidate || 'the next hardfork' }}
 on:
-  # Nightly Forge tests and gas comparison between the two newest pinned hardforks.
+  # Nightly Forge tests and gas comparison between the active mainnet hardfork and the next one.
   schedule:
     - cron: "0 4 * * *"
   workflow_dispatch:
@@ -40,6 +40,7 @@ jobs:
       CARGO_HTTP_TIMEOUT: "180"
     outputs:
       lanes: ${{ steps.registry.outputs.lanes }}
+      image: ${{ steps.registry.outputs.image }}
       gas: ${{ steps.registry.outputs.gas }}
       baseline: ${{ steps.registry.outputs.baseline }}
       candidate: ${{ steps.registry.outputs.candidate }}
@@ -63,14 +64,34 @@ jobs:
           CHECK: ${{ inputs.check || 'forge' }}
           BASELINE: ${{ inputs.baseline }}
           CANDIDATE: ${{ inputs.candidate }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ -z $CANDIDATE ]]; then
-            read -r BASELINE CANDIDATE < <(grep '^hardforks' harness/forge.toml | grep -o 'T[0-9]*' | tail -2 | xargs)
+          args=(--check "$CHECK")
+          if [[ $CHECK == forge ]]; then
+            image=$(harness/forge.sh)
+            if [[ -z $CANDIDATE ]]; then
+              BASELINE=$(curl -fsS --max-time 30 https://rpc.tempo.xyz -H 'Content-Type: application/json' \
+                --data '{"jsonrpc":"2.0","id":1,"method":"tempo_forkSchedule","params":[]}' | jq -er .result.active)
+              [[ $BASELINE =~ ^T[0-9]+$ ]] || { echo "Unexpected mainnet hardfork $BASELINE" >&2; exit 1; }
+              CANDIDATE=T$((${BASELINE#T} + 1))
+            fi
+            for fork in "$BASELINE" "$CANDIDATE"; do
+              docker run --rm --network none --entrypoint forge "$image" config --hardfork "tempo:$fork" --root /tmp >/dev/null && continue
+              # Foundry can lag a mainnet activation. Skip the nightly until a release supports the next fork.
+              if [[ $GITHUB_EVENT_NAME == schedule && $fork == "$CANDIDATE" ]]; then
+                echo "::warning::$image does not support $fork yet, skipping the comparison"
+                printf 'lanes=[]\ngas=[]\n' >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              echo "::error::$image does not support $fork"
+              exit 1
+            done
+            echo "image=$image" >> "$GITHUB_OUTPUT"
+            echo "Forge $image, $BASELINE → $CANDIDATE" >> "$GITHUB_STEP_SUMMARY"
+            args+=(--forks "$BASELINE" "$CANDIDATE")
           fi
           echo "baseline=$BASELINE" >> "$GITHUB_OUTPUT"
           echo "candidate=$CANDIDATE" >> "$GITHUB_OUTPUT"
-          args=(--check "$CHECK")
-          if [[ $CHECK == forge ]]; then args+=(--forks "$BASELINE" "$CANDIDATE"); fi
           cargo run --locked -- plan "${args[@]}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: steps.registry.outputs.lanes != '[]'
@@ -105,11 +126,12 @@ jobs:
           CHECK: ${{ matrix.check }}
           PROTOCOL: ${{ matrix.protocol }}
           TARGET: ${{ needs.plan.outputs[matrix.lane] }}
+          IMAGE: ${{ needs.plan.outputs.image }}
           COMPAT: ${{ inputs.compat && matrix.lane == 'candidate' && matrix.check == 'script' }}
         run: |
           chmod +x target/debug/tempo-integration
           args=(--bundle "$TARGET")
-          if [[ $CHECK == forge ]]; then args=(--hardfork "$TARGET"); fi
+          if [[ $CHECK == forge ]]; then args=(--hardfork "$TARGET" --image "$IMAGE"); fi
           if [[ $COMPAT == true ]]; then args+=(--compat); fi
           target/debug/tempo-integration run "protocols/$PROTOCOL/manifest.toml" --check "$CHECK" "${args[@]}" || {
             [[ $? == 10 ]] || exit 1

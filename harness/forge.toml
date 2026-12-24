@@ -1,3 +1,0 @@
-# Foundry v1.11.0, Tempo c600587
-image = "ghcr.io/foundry-rs/foundry@sha256:73cea6c040a2389ba81024b192450226be495638e390d3aa1a943c69b4d94610"
-hardforks = ["T14", "T15"]
