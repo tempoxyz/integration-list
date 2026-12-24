@@ -1,0 +1,10 @@
+name = "bridge"
+owners = []
+tier = "advisory"
+display_name = "Bridge"
+
+[addresses.mainnet]
+"0x661AA387dF0A94e81c06f5C00e9706665B7be686" = "Bridge Cards"
+
+[addresses.moderato]
+"0x9fde22D142C556a7963b1bB0FF84bfA246CE2C1e" = "Bridge Spender Factory"
