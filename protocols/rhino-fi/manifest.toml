@@ -1,0 +1,8 @@
+name = "rhino-fi"
+owners = []
+tier = "advisory"
+display_name = "Rhino.fi"
+
+[addresses.mainnet]
+"0x5e023c31e1d3dcd08a1b3e8c96f6ef8aa8fcacd1" = "Rhino.fi Bridge"
+"0xf192298bed3a411317bb87dc42e71b87dca47a3a" = "Rhino.fi Multicall"
