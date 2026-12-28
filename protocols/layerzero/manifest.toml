@@ -1,0 +1,12 @@
+name = "layerzero"
+owners = []
+tier = "advisory"
+display_name = "LayerZero"
+
+[addresses.mainnet]
+"0x20Bb7C2E2f4e5ca2B4c57060d1aE2615245dCc9C" = "LayerZero Endpoint V2"
+"0x6903a4a6f09f8837886928b9494c0635cf3091ed" = "LayerZero Endpoint V2 View"
+"0x572863d9247e52026e0892d9cd2e519b41edb73c" = "LayerZero Send ULN 302"
+"0x0b6f08c2d39421acb49c99abce82050e356171e5" = "LayerZero Receive ULN 302"
+"0xf851abca1d0fd1df8eaba6de466a102996b7d7b2" = "LayerZero Executor"
+"0x0cEb237E109eE22374a567c6b09F373C73FA4cBb" = "LayerZero Endpoint Dollar"
