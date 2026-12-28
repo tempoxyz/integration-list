@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Calldata that partners send with extra bytes. T11 rejected it, which broke Relay's transfers and
-# Bridge's balance checks although their own test suites still passed.
+# Checks that a Tempo token accepts calldata with extra bytes at the end, which some partners send.
+# T11 rejected it, which broke Relay's transfers and token supply reads padded to 32 bytes. Tests
+# that use mock tokens do not catch this.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source harness/regressions.sh
