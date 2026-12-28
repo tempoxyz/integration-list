@@ -1,10 +1,10 @@
 name = "relay"
-owners = ["@stephankmin", "@georgeroman"]
+owners = ["@georgeroman"]
 tier = "advisory"
 display_name = "Relay"
 source = [
   { repo = "https://github.com/relayprotocol/relay-periphery", rev = "f83bb913bf93b1122edeff141c74216672c4a6d4" },
-  { repo = "https://github.com/relayprotocol/relay-settlement", rev = "e7843b64fa1cffb22600614022f3fb5731162f62", path = "contracts/depository-evm" },
+  { repo = "https://github.com/relayprotocol/relay-depository", rev = "490858d742d1083bc4e3c2884798f6491dc72abb", path = "packages/ethereum-vm" },
 ]
 
 [addresses.mainnet]
